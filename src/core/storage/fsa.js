@@ -1,7 +1,7 @@
-// Speicher-Backend fuer die Browserphase: File System Access API.
+// Speicher-Backend der Web-App: File System Access API.
 // Kapselt alle FSA-Details (Ordnerauswahl, Rechte, Datei-IO) und
 // persistiert die Ordner-Handles in IndexedDB, damit sie eine Sitzung
-// ueberdauern. Spaeter tritt daneben ein tauri.js hinter dieselbe Fassade.
+// ueberdauern. Das Desktop-Gegenstück ist tauri.js (gleiche Fassade).
 //
 // Hinweis: Die Ordner-Funktionen brauchen Chromium/Chrome/Edge.
 
@@ -128,7 +128,7 @@ export async function dateiLesen(ordner, name) {
 // Wie dateiLesen, aber nur „gibt es nicht“ ergibt null – jeder andere
 // Fehler (keine Berechtigung, Netzlaufwerk weg) wird geworfen. Für die
 // Datenbank: eine unlesbare Datei darf nie wie eine leere aussehen.
-export async function dateiLesenStreng(ordner, name) {
+async function dateiLesenStreng(ordner, name) {
   let fh;
   try {
     fh = await ordner.getFileHandle(name);

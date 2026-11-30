@@ -2,12 +2,8 @@
 // <section class="tab"> in den Mount-Punkt (#app) ein. Ersetzt damit die
 // im Original fest in die HTML geschriebenen Protokoll-Reiter.
 
+import { reiterAnlegen } from './tabs.js';
+
 export function formularInit(mount, registry) {
-  registry.forEach((protokoll) => {
-    const section = document.createElement('section');
-    section.className = 'tab';
-    section.id = protokoll.id;
-    section.innerHTML = protokoll.html();
-    mount.appendChild(section);
-  });
+  registry.forEach((protokoll) => reiterAnlegen(mount, protokoll.id, protokoll.html()));
 }

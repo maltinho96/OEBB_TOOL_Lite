@@ -5,7 +5,8 @@
 //   den Foto-Blöcken der Protokolle (nicht im Übersichtsplan).
 
 import L from 'leaflet';
-import { esc, statusText } from '../core/util.js';
+import { esc, statusText, projektOptionen } from '../core/util.js';
+import { projektIdsSortiert } from '../domain/projekt.js';
 import { grundordnerHolen } from '../core/storage/index.js';
 import { dbAendern } from '../core/db.js';
 import { dbSetzen, dbHolen } from '../core/zustand.js';
@@ -181,9 +182,7 @@ export function ebenenProjekteFuellen() {
   const db = dbHolen();
   if (!sel || !db) return;
   const vorher = sel.value;
-  const ids = Object.keys(db.projekte).sort((a, b) => (db.projekte[a].name || '').localeCompare(db.projekte[b].name || ''));
-  sel.innerHTML = '<option value="">– Projekt wählen –</option>' +
-    ids.map((id) => '<option value="' + esc(id) + '">' + esc(db.projekte[id].name || id) + '</option>').join('');
+  sel.innerHTML = '<option value="">– Projekt wählen –</option>' + projektOptionen(db, projektIdsSortiert(db));
   if (vorher && db.projekte[vorher]) sel.value = vorher;
   listeZeigen();
   anwenden();

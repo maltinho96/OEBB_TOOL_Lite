@@ -4,6 +4,16 @@
 
 import { PROTOKOLL_TABS } from '../config/konstanten.js';
 
+// Neuen Reiter (<section class="tab">) in den Mount-Punkt hängen.
+export function reiterAnlegen(mount, id, html, aktiv) {
+  const section = document.createElement('section');
+  section.className = aktiv ? 'tab aktiv' : 'tab';
+  section.id = id;
+  section.innerHTML = html;
+  mount.appendChild(section);
+  return section;
+}
+
 // Merkt sich den zuletzt gezeigten Protokoll-Reiter, damit der
 // "📄 Protokolle"-Knopf dorthin zurueckspringt.
 let letzterProtokollTab = 'tab-protokoll';

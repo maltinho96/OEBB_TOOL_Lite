@@ -109,6 +109,11 @@ function dbAusText(text) {
     delete db.eintraege;
   }
 
+  // Jedes Projekt hat eine eintraege-Liste (ältere/fremd angelegte evtl. nicht).
+  Object.values(db.projekte).forEach((p) => {
+    if (p && !p.eintraege) p.eintraege = {};
+  });
+
   db.version = 2;
   db.einstellungen = db.einstellungen || {};
   return db;
@@ -139,12 +144,15 @@ async function dbSchreiben(ordner, db) {
 // Schreiben eines Tages den Stand sichern. So gibt es immer die letzten
 // sieben Tage zum Zurückholen, ohne dass sich Dateien ansammeln.
 const WOCHENTAGE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-async function tagesSicherung(ordner, db) {
+// Heutiges Datum (Ortszeit) als "JJJJ-MM-TT".
+function heuteIso() {
+  const h = new Date();
+  return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0');
+}
+async function tagesSicherung(backupOrdner, db) {
   try {
     const heute = new Date();
-    const datum = heute.getFullYear() + '-' + String(heute.getMonth() + 1).padStart(2, '0') + '-' + String(heute.getDate()).padStart(2, '0');
-    const backupOrdner = await unterordnerHolen(ordner, 'backups');
-    if (!backupOrdner) return;
+    const datum = heuteIso();
     const name = 'oebb_tag-' + WOCHENTAGE[heute.getDay()] + '.json';
     const vorhanden = await dateiLesen(backupOrdner, name);
     if (vorhanden && vorhanden.includes('"_gesichert": "' + datum + '"')) return;
@@ -173,13 +181,9 @@ async function datenbankVerschwunden(ordner) {
 // Schnappschuss pro Monat, der den Monatsanfangs-Stand festhaelt). Fehler
 // beim Sichern sind unkritisch und duerfen das eigentliche Speichern nie
 // blockieren – deshalb komplett in try/catch.
-async function monatsSicherung(ordner, db) {
+async function monatsSicherung(backupOrdner, db) {
   try {
-    const jetzt = new Date();
-    const monat = jetzt.getFullYear() + '-' + String(jetzt.getMonth() + 1).padStart(2, '0');
-    const name = 'oebb_' + monat + '.json';
-    const backupOrdner = await unterordnerHolen(ordner, 'backups');
-    if (!backupOrdner) return;
+    const name = 'oebb_' + heuteIso().slice(0, 7) + '.json';
     // Schon vorhanden? Dann nicht ueberschreiben (Monatsanfangs-Stand halten).
     const vorhanden = await dateiLesen(backupOrdner, name);
     if (vorhanden != null) return;
@@ -206,8 +210,11 @@ export async function dbAendern(ordner, aenderung) {
     }
     const db = dbAusText(text);
     // Vor der Aenderung sichern: täglich (7 Tage rollierend) und monatlich.
-    await tagesSicherung(ordner, db);
-    await monatsSicherung(ordner, db);
+    const backupOrdner = await unterordnerHolen(ordner, 'backups').catch(() => null);
+    if (backupOrdner) {
+      await tagesSicherung(backupOrdner, db);
+      await monatsSicherung(backupOrdner, db);
+    }
     await aenderung(db);
     await dbSchreiben(ordner, db);
     letzteMeldung = '';

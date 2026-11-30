@@ -26,10 +26,21 @@ async function ordnerDialog(titel, start) {
   return typeof p === 'string' ? p : null;
 }
 
-// ---------- Grundordner ----------
-export async function konfigLesen() {
-  return aufruf('konfig_lesen');
+const startPfad = (ordner) => (ordner && ordner.pfad ? ordner.pfad : null);
+
+// Speichern-Dialog des Programms; gibt den gewählten Pfad oder null zurück.
+// Der Pfad ist danach für genau diesen Schreibzugriff freigegeben.
+function speicherortWaehlen(vorschlag, startOrdner, filter) {
+  return aufruf('speicherort_waehlen', {
+    vorschlag,
+    start: startPfad(startOrdner),
+    name: filter ? filter.name : 'Datei',
+    endungen: filter ? filter.extensions : [],
+  });
 }
+
+// ---------- Grundordner ----------
+const konfigLesen = () => aufruf('konfig_lesen');
 
 export async function waehleGrundordner(pruefen) {
   const k = await konfigLesen().catch(() => ({}));
@@ -104,7 +115,7 @@ export async function schreibeDbText(ordner, text) {
 export async function dateiOeffnen(startOrdner, filter) {
   return aufruf('datei_oeffnen', {
     titel: 'Protokoll laden',
-    start: startOrdner && startOrdner.pfad ? startOrdner.pfad : null,
+    start: startPfad(startOrdner),
     name: filter ? filter.name : 'Datei',
     endungen: filter ? filter.extensions : [],
   });
@@ -114,12 +125,7 @@ export async function dateiOeffnen(startOrdner, filter) {
 // Speichern-Dialog (Start im Projektordner), dann erzeugt die WebView2 das
 // PDF mit der Druck-CSS. Gibt den Pfad zurück oder null (abgebrochen).
 export async function pdfSpeichern(vorschlag, startOrdner, vorbereiten) {
-  const ziel = await aufruf('speicherort_waehlen', {
-    vorschlag,
-    start: startOrdner && startOrdner.pfad ? startOrdner.pfad : null,
-    name: 'PDF',
-    endungen: ['pdf'],
-  });
+  const ziel = await speicherortWaehlen(vorschlag, startOrdner, { name: 'PDF', extensions: ['pdf'] });
   if (!ziel) return null;
   if (vorbereiten) await vorbereiten();
   await aufruf('pdf_speichern', { pfad: ziel });
@@ -129,12 +135,7 @@ export async function pdfSpeichern(vorschlag, startOrdner, vorbereiten) {
 // ---------- Speichern-Dialog (Protokoll, Excel) ----------
 // inhalt: { text } oder { base64 }. Gibt true zurück, wenn gespeichert.
 export async function speichernUnter(vorschlag, startOrdner, inhalt, filter) {
-  const ziel = await aufruf('speicherort_waehlen', {
-    vorschlag,
-    start: startOrdner && startOrdner.pfad ? startOrdner.pfad : null,
-    name: filter ? filter.name : 'Datei',
-    endungen: filter ? filter.extensions : [],
-  });
+  const ziel = await speicherortWaehlen(vorschlag, startOrdner, filter);
   if (!ziel) return false;
   await aufruf('pfad_schreiben', { pfad: ziel, text: inhalt.text ?? null, base64: inhalt.base64 ?? null });
   return true;

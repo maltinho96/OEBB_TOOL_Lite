@@ -13,6 +13,7 @@ import { dbLesen, dbAendern } from '../core/db.js';
 import { dbSetzen, dbHolen } from '../core/zustand.js';
 import { aktuellerNutzer } from '../core/nutzer.js';
 import { logo } from '../schema/felder.js';
+import { reiterAnlegen } from './tabs.js';
 
 const ARTEN = { fehler: '🐞 Fehler', wunsch: '💡 Wunsch', frage: '❓ Frage' };
 const STATUS = { offen: '🔴 offen', 'in-arbeit': '🟡 in Arbeit', erledigt: '🟢 erledigt' };
@@ -147,11 +148,7 @@ export function supportBeiAnzeige(id) {
 }
 
 export function supportTabInit(mount) {
-  const section = document.createElement('section');
-  section.className = 'tab';
-  section.id = 'tab-support';
-  section.innerHTML = supportHtml();
-  mount.appendChild(section);
+  const section = reiterAnlegen(mount, 'tab-support', supportHtml());
 
   section.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-aktion]');

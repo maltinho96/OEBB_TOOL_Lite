@@ -14,9 +14,9 @@
 
 import { dbHolen } from '../core/zustand.js';
 import { anlassAktualisieren } from './anlass.js';
-import { esc } from '../core/util.js';
+import { esc, projektOptionen } from '../core/util.js';
 import { karteAktualisieren } from './fotokarte.js';
-import { aktenzeichenListe, hauptAktenzeichen, verteilerListe } from '../domain/projekt.js';
+import { aktenzeichenListe, hauptAktenzeichen, verteilerListe, projektIdsSortiert } from '../domain/projekt.js';
 
 import { PROTOKOLL_TABS } from '../config/konstanten.js';
 
@@ -51,14 +51,7 @@ function optionenFuellen(tab) {
 
   sel.disabled = false;
   hinweis.textContent = '';
-  ids.sort((a, b) => (db.projekte[a].name || '').localeCompare(db.projekte[b].name || ''));
-  sel.innerHTML =
-    '<option value="">– Projekt wählen –</option>' +
-    ids.map((id) => {
-      const p = db.projekte[id];
-      const nr = p.projektnummer ? ' (' + esc(p.projektnummer) + ')' : '';
-      return '<option value="' + esc(id) + '">' + esc(p.name || id) + nr + '</option>';
-    }).join('');
+  sel.innerHTML = '<option value="">– Projekt wählen –</option>' + projektOptionen(db, projektIdsSortiert(db), true);
   sel.value = tab.dataset.projektId || '';
 }
 

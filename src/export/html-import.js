@@ -19,7 +19,8 @@ import { fotosUebernehmen, unterschriftenUebernehmen, textMitUmbruechen } from '
 import { karteAktualisieren } from '../ui/fotokarte.js';
 import { zusatzdatumAktualisieren } from '../ui/zusatzdatum.js';
 import { aktiverTab } from '../core/util.js';
-import { gespeicherterProjektordner, istDesktop, dateiOeffnen } from '../core/storage/index.js';
+import { istDesktop, dateiOeffnen } from '../core/storage/index.js';
+import { projektStartordner } from './html-export.js';
 
 // typ (aus protokollMeta) -> Reiter-Id
 const TYP_ZU_TAB = {
@@ -187,9 +188,7 @@ export async function protokollAusText(text, entwurf) {
 // Öffnen-Dialog – wenn im offenen Protokoll ein Projekt gewählt ist, startet
 // er in dessen Protokollordner. Ohne Projekt/Ordner: zuletzt genutzter Ordner.
 async function ladenDialog(input) {
-  const tab = aktiverTab();
-  const pid = tab && tab.dataset.projektId;
-  const start = pid ? await gespeicherterProjektordner(pid).catch(() => null) : null;
+  const start = await projektStartordner(aktiverTab());
 
   if (istDesktop()) {
     try {

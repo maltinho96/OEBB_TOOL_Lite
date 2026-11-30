@@ -112,23 +112,34 @@ export async function protokollInhalt(tab, entwurf) {
   return inhalt;
 }
 
+// Aktiver Protokoll-Reiter oder null (mit Hinweis).
+export function protokollTabOderHinweis() {
+  const tab = aktiverTab();
+  if (tab && PROTOKOLL_TABS.includes(tab.id)) return tab;
+  alert('Bitte zuerst einen Protokoll-Reiter öffnen (Begehung/Vorbegehung/Belehrung).');
+  return null;
+}
+
+// Protokollordner des im Reiter gewählten Projekts (Startordner für
+// Speichern-/Öffnen-Dialoge) oder null.
+export async function projektStartordner(tab) {
+  const pid = tab && tab.dataset.projektId;
+  return pid ? gespeicherterProjektordner(pid).catch(() => null) : null;
+}
+
 function gespeichertMelden(tab) {
   document.dispatchEvent(new CustomEvent('protokoll-gespeichert', { detail: { tabId: tab.id } }));
 }
 
 async function alsHtmlSpeichern() {
-  const tab = aktiverTab();
-  if (!tab || !PROTOKOLL_TABS.includes(tab.id)) {
-    alert('Bitte zuerst einen Protokoll-Reiter öffnen (Begehung/Vorbegehung/Belehrung).');
-    return;
-  }
+  const tab = protokollTabOderHinweis();
+  if (!tab) return;
   const inhalt = await protokollInhalt(tab, false);
   const vorschlag = dateinameBauen(tab);
+  const start = await projektStartordner(tab);
 
   // Desktop-Programm: Speichern-Dialog im Protokollordner des Projekts.
   if (istDesktop()) {
-    const pid = tab.dataset.projektId;
-    const start = pid ? await gespeicherterProjektordner(pid).catch(() => null) : null;
     try {
       if (await speichernUnter(vorschlag, start, { text: inhalt }, { name: 'HTML-Protokoll', extensions: ['html'] })) {
         gespeichertMelden(tab);
@@ -149,8 +160,6 @@ async function alsHtmlSpeichern() {
     try {
       // Dialog im Protokollordner des gewählten Projekts öffnen. Ohne
       // Projekt merkt sich Chrome den zuletzt genutzten Ordner (id).
-      const pid = tab.dataset.projektId;
-      const start = pid ? await gespeicherterProjektordner(pid).catch(() => null) : null;
       const optionen = {
         suggestedName: vorschlag,
         types: [{ description: 'HTML-Protokoll', accept: { 'text/html': ['.html'] } }],

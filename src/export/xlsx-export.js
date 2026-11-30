@@ -6,7 +6,7 @@
 
 import * as XLSX from 'xlsx-js-style';
 import { istAndroidApp, androidSpeichern } from '../core/android.js';
-import { statusText } from '../core/util.js';
+import { statusText, datumDeutsch } from '../core/util.js';
 import { grundordnerHolen, istDesktop, speichernUnter } from '../core/storage/index.js';
 import { dbLesen } from '../core/db.js';
 import { dbSetzen } from '../core/zustand.js';
@@ -44,7 +44,7 @@ function arbeitsmappeBauen(db, pid, mkey) {
     ];
     let summe = 0;
     mz.forEach((z, i) => {
-      const d = z.datum ? z.datum.split('-').reverse().join('.') : '';
+      const d = datumDeutsch(z.datum);
       summe += z.std;
       if (i === 0) aoa.push([1, smNummer(p), p.ort || '', (p.infos && p.infos.ansprechpartner) || '', 'ÖBB', z.std, d, z.beschreibung]);
       else aoa.push(['', '', '', '', '', z.std, d, z.beschreibung]);

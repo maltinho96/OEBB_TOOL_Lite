@@ -8,6 +8,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { KARTE_START } from '../config/konstanten.js';
 import { esc } from '../core/util.js';
+import { reiterAnlegen } from './tabs.js';
 import { grundordnerHolen } from '../core/storage/index.js';
 import { dbLesen } from '../core/db.js';
 import { dbSetzen, dbHolen } from '../core/zustand.js';
@@ -112,15 +113,9 @@ async function karteTabAnzeigen(interaktiv) {
   ebenenProjekteFuellen();
 }
 
-// Reiter in den Mount-Punkt einhängen und den "Aktualisieren"-Knopf
-// verdrahten. Einmalig von main.js nach formularInit() aufgerufen.
+// Reiter in den Mount-Punkt einhängen. Einmalig von main.js aufgerufen.
 export function karteTabInit(mount) {
-  const section = document.createElement('section');
-  section.className = 'tab';
-  section.id = 'tab-karte';
-  section.innerHTML = karteTabHtml();
-  mount.appendChild(section);
-
+  reiterAnlegen(mount, 'tab-karte', karteTabHtml());
 }
 
 // Wird beim Wechsel auf den Karten-Reiter aufgerufen (siehe ui/tabs.js

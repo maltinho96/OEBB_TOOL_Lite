@@ -13,7 +13,7 @@ export function logo() {
 }
 
 // Standard-Fotodokumentationsblock (Container + Dropzone).
-// data-dropzone wird in ui/fotos.js verdrahtet (Stufe 4).
+// data-dropzone wird in ui/fotos.js verdrahtet.
 export function fotodokumentation(kleingedrucktes) {
   return (
     '<h2 class="c-grau fotodoku-titel">Fotodokumentation</h2>' +

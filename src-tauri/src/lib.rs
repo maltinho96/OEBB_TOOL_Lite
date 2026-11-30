@@ -203,6 +203,25 @@ fn ordner_existiert(z: tauri::State<Zugriff>, pfad: String) -> bool {
 
 // ---------- Dialoge (öffnet das Programm, nicht die Oberfläche) ----------
 
+type Dialog = tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>;
+
+// Startordner nur setzen, wenn es ihn gibt (z. B. Netzlaufwerk nicht
+// verbunden) – sonst öffnet der Dialog im zuletzt benutzten Ordner.
+fn mit_start(d: Dialog, start: Option<String>) -> Dialog {
+    match start.filter(|s| Path::new(s).is_dir()) {
+        Some(s) => d.set_directory(s),
+        None => d,
+    }
+}
+
+fn mit_filter(d: Dialog, name: &str, endungen: &[String]) -> Dialog {
+    if endungen.is_empty() {
+        return d;
+    }
+    let e: Vec<&str> = endungen.iter().map(|s| s.as_str()).collect();
+    d.add_filter(name, &e)
+}
+
 #[tauri::command]
 async fn ordner_waehlen(
     app: tauri::AppHandle,
@@ -210,10 +229,7 @@ async fn ordner_waehlen(
     titel: String,
     start: Option<String>,
 ) -> Result<Option<String>, String> {
-    let mut d = app.dialog().file().set_title(&titel);
-    if let Some(s) = start {
-        d = d.set_directory(s);
-    }
+    let d = mit_start(app.dialog().file().set_title(&titel), start);
     match d.blocking_pick_folder().and_then(|f| f.into_path().ok()) {
         Some(p) => {
             let s = p.display().to_string();
@@ -232,8 +248,7 @@ async fn datei_waehlen(
     name: String,
     endungen: Vec<String>,
 ) -> Result<Option<String>, String> {
-    let e: Vec<&str> = endungen.iter().map(|s| s.as_str()).collect();
-    let wahl = app.dialog().file().set_title(&titel).add_filter(&name, &e).blocking_pick_file();
+    let wahl = mit_filter(app.dialog().file().set_title(&titel), &name, &endungen).blocking_pick_file();
     match wahl.and_then(|f| f.into_path().ok()) {
         Some(p) => {
             datei_merken(&z, &p);
@@ -259,11 +274,7 @@ async fn datei_oeffnen(
     name: String,
     endungen: Vec<String>,
 ) -> Result<Option<GeoeffneteDatei>, String> {
-    let e: Vec<&str> = endungen.iter().map(|s| s.as_str()).collect();
-    let mut d = app.dialog().file().set_title(&titel).add_filter(&name, &e);
-    if let Some(s) = start.filter(|s| Path::new(s).is_dir()) {
-        d = d.set_directory(s);
-    }
+    let d = mit_start(mit_filter(app.dialog().file().set_title(&titel), &name, &endungen), start);
     match d.blocking_pick_file().and_then(|f| f.into_path().ok()) {
         Some(p) => {
             let b = fs::read(&p).map_err(fehler)?;
@@ -339,11 +350,7 @@ async fn speicherort_waehlen(
     name: String,
     endungen: Vec<String>,
 ) -> Result<Option<String>, String> {
-    let e: Vec<&str> = endungen.iter().map(|s| s.as_str()).collect();
-    let mut d = app.dialog().file().set_file_name(&vorschlag).add_filter(&name, &e);
-    if let Some(s) = start {
-        d = d.set_directory(s);
-    }
+    let d = mit_start(mit_filter(app.dialog().file().set_file_name(&vorschlag), &name, &endungen), start);
     match d.blocking_save_file().and_then(|f| f.into_path().ok()) {
         Some(p) => {
             datei_merken(&z, &p);
@@ -380,15 +387,21 @@ fn datei_lesen_base64(z: tauri::State<Zugriff>, ordner: String, name: String) ->
 #[tauri::command]
 fn datei_schreiben(z: tauri::State<Zugriff>, ordner: String, name: String, text: String) -> Result<(), String> {
     ordner_erlaubt(&z, &ordner)?;
-    let p = pfad_in(&ordner, &name)?;
-    // Erst in eine Hilfsdatei, dann umbenennen: eine halb geschriebene
-    // Datenbank bleibt so nie zurück (z. B. bei Netzwerkabbruch).
-    let tmp = pfad_in(&ordner, &format!("{name}.schreiben"))?;
-    fs::write(&tmp, text.as_bytes()).map_err(fehler)?;
-    if fs::rename(&tmp, &p).is_err() {
-        // Manche Netzlaufwerke erlauben kein Überschreiben per rename.
-        fs::write(&p, text.as_bytes()).map_err(fehler)?;
+    sicher_schreiben(&pfad_in(&ordner, &name)?, text.as_bytes())
+}
+
+// Erst in eine Hilfsdatei, dann umbenennen: eine halb geschriebene Datei
+// (Datenbank, Protokoll) bleibt so nie zurück (Netz weg, Platte voll).
+// Manche Netzlaufwerke erlauben kein Überschreiben per rename – dann direkt.
+fn sicher_schreiben(ziel: &Path, daten: &[u8]) -> Result<(), String> {
+    let mut tmp = ziel.as_os_str().to_owned();
+    tmp.push(".schreiben");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, daten).map_err(fehler)?;
+    if fs::rename(&tmp, ziel).is_err() {
+        let ergebnis = fs::write(ziel, daten).map_err(fehler);
         let _ = fs::remove_file(&tmp);
+        ergebnis?;
     }
     Ok(())
 }
@@ -418,17 +431,7 @@ fn pfad_schreiben(z: tauri::State<Zugriff>, pfad: String, text: Option<String>, 
         (None, Some(b)) => base64::engine::general_purpose::STANDARD.decode(b).map_err(fehler)?,
         _ => return Err("Kein Inhalt".into()),
     };
-    // Erst in eine Hilfsdatei, dann umbenennen – so bleibt bei einem Abbruch
-    // (Netz weg, Platte voll) keine halbe oder leere Protokolldatei zurück.
-    let ziel = PathBuf::from(&pfad);
-    let tmp = PathBuf::from(format!("{pfad}.schreiben"));
-    fs::write(&tmp, &daten).map_err(fehler)?;
-    if fs::rename(&tmp, &ziel).is_err() {
-        let ergebnis = fs::write(&ziel, &daten).map_err(fehler);
-        let _ = fs::remove_file(&tmp);
-        ergebnis?;
-    }
-    Ok(())
+    sicher_schreiben(Path::new(&pfad), &daten)
 }
 
 // Namen im Ordner (eine Ebene) – für die Einrichtung: leer, bestehender

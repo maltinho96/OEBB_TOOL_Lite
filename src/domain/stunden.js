@@ -1,11 +1,22 @@
 // Reine Rechenlogik rund um Stunden – KEINE DOM-Zugriffe.
 // Dadurch in tests/ ohne Browser prüfbar.
 
-import { MONATE } from '../config/konstanten.js';
+import { MONATE, TYP_NAMEN } from '../config/konstanten.js';
 
 // Statussymbol eines Eintrags: hat Stunden / nur Protokoll.
 export function statusIcon(e) {
   return stundenSumme(e) > 0 ? '🕒' : '📄';
+}
+
+// Lesbarer Titel eines Eintrags (Klartext, vor dem Einsetzen in HTML escapen):
+//   „Begehung Nr. 04 · 24.11.2026“ bzw. „Weiterer Termin · 26.11.2026 – Abstimmung UNB“
+export function eintragTitel(e) {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(e.datum || '');
+  const datum = d ? d[3] + '.' + d[2] + '.' + d[1] : '';
+  return (TYP_NAMEN[e.typ] || e.typ || 'Eintrag') +
+    (e.nummer ? ' Nr. ' + e.nummer : '') +
+    (datum ? ' · ' + datum : '') +
+    (e.typ === 'termin' && e.bezeichnung ? ' – ' + e.bezeichnung : '');
 }
 
 // Summe aller Stunden eines Eintrags.

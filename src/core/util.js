@@ -16,6 +16,16 @@ export function datumDeutsch(iso) {
   return m ? m[3] + '.' + m[2] + '.' + m[1] : '';
 }
 
+// <option>-Liste für Projekt-Auswahlfelder (ids in gewünschter Reihenfolge).
+// mitNummer: Projektnummer in Klammern anhängen.
+export function projektOptionen(db, ids, mitNummer) {
+  return ids.map((id) => {
+    const p = db.projekte[id];
+    const nr = mitNummer && p.projektnummer ? ' (' + esc(p.projektnummer) + ')' : '';
+    return '<option value="' + esc(id) + '">' + esc(p.name || p.projektnummer || id) + nr + '</option>';
+  }).join('');
+}
+
 // Wert des Protokollfelds mit data-feld="name" (getrimmt, sonst '').
 export function feldWert(tab, name) {
   const el = tab && tab.querySelector('[data-feld="' + name + '"]');
@@ -27,10 +37,10 @@ export function aktiverTab() {
   return document.querySelector('.tab.aktiv');
 }
 
-// Kurzstatus in mehreren Anzeigen gleichzeitig setzen (Übersicht/Karte/
-// Stunden teilen sich dieselben Meldungen wie im Original).
+// Kurzstatus in mehreren Anzeigen gleichzeitig setzen (Reiter „Projekte“
+// und Stundenzettel-Export teilen sich dieselben Meldungen).
 export function statusText(t) {
-  ['scanStatus', 'startStatus', 'exStatus'].forEach((id) => {
+  ['projektMeldung', 'exStatus'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.textContent = t;
   });

@@ -60,3 +60,16 @@ export function verteilerListe(p) {
 // Bewusst streng: keine Zeichen wie ? & = , ; – die könnten in einem
 // mailto:-Link zusätzliche Empfänger oder Felder einschleusen.
 export const EMAIL_MUSTER = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+
+// Status eines Projekts ('aktuell' ist Standard).
+export function projektStatus(p) {
+  return (p && p.status) || 'aktuell';
+}
+
+// Projekt-IDs alphabetisch nach Name; filter = Status oder 'alle'/leer.
+export function projektIdsSortiert(db, filter) {
+  const projekte = (db && db.projekte) || {};
+  return Object.keys(projekte)
+    .filter((id) => !filter || filter === 'alle' || projektStatus(projekte[id]) === filter)
+    .sort((a, b) => (projekte[a].name || '').localeCompare(projekte[b].name || ''));
+}

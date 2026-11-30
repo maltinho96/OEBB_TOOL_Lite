@@ -2,10 +2,9 @@
 // sichtbaren Reiter über druck.css). 'speichern' verdrahtet
 // export/html-export.js.
 
-import { PROTOKOLL_TABS } from '../config/konstanten.js';
-import { aktiverTab, statusText } from '../core/util.js';
-import { istDesktop, gespeicherterProjektordner, pdfSpeichern } from '../core/storage/index.js';
-import { dateinameBauen } from '../export/html-export.js';
+import { statusText } from '../core/util.js';
+import { istDesktop, pdfSpeichern } from '../core/storage/index.js';
+import { dateinameBauen, protokollTabOderHinweis, projektStartordner } from '../export/html-export.js';
 
 // Die Fußzeile mit "Seite x/y" (ui/fusszeile.js) beherrschen nur Chrome
 // und Edge ab Version 131. Firefox und Safari lassen sie weg.
@@ -32,13 +31,9 @@ function drucken() {
 // Windows-Programm: PDF direkt in den Protokollordner des gewählten Projekts
 // (der Druckdialog kann keinen Zielordner vorgeben).
 async function alsPdfSpeichern() {
-  const tab = aktiverTab();
-  if (!tab || !PROTOKOLL_TABS.includes(tab.id)) {
-    alert('Bitte zuerst einen Protokoll-Reiter öffnen (Begehung/Vorbegehung/Belehrung).');
-    return;
-  }
-  const pid = tab.dataset.projektId;
-  const start = pid ? await gespeicherterProjektordner(pid).catch(() => null) : null;
+  const tab = protokollTabOderHinweis();
+  if (!tab) return;
+  const start = await projektStartordner(tab);
   const name = dateinameBauen(tab).replace(/\.html$/, '.pdf');
   let vorbereitet = false;
   try {

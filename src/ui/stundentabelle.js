@@ -4,14 +4,16 @@
 // AD- und ID-Zeile) oder in Tagen (Tagessatz: eine Zeile je Tag) erfasst.
 // Der Excel-/PDF-Export lebt in export/xlsx-export.js.
 
-import { esc, statusText } from '../core/util.js';
-import { TYP_NAMEN } from '../config/konstanten.js';
+import { esc, statusText, datumDeutsch, projektOptionen } from '../core/util.js';
+import { projektIdsSortiert } from '../domain/projekt.js';
 import { grundordnerHolen } from '../core/storage/index.js';
 import { dbLesen, dbAendern } from '../core/db.js';
 import { dbSetzen, dbHolen } from '../core/zustand.js';
 import { logo } from '../schema/felder.js';
+import { reiterAnlegen } from './tabs.js';
 import {
   statusIcon,
+  eintragTitel,
   stundenSumme,
   stVorschlag,
   abrechnungVon,
@@ -105,15 +107,7 @@ async function stundenTabAnzeigen(interaktiv) {
   dbSetzen(db);
   const sel = document.getElementById('stProjekt');
   const vorher = sel.value;
-  const ids = Object.keys(db.projekte).sort((a, b) =>
-    (db.projekte[a].name || '').localeCompare(db.projekte[b].name || '')
-  );
-  sel.innerHTML = ids
-    .map((pid) => {
-      const p = db.projekte[pid];
-      return '<option value="' + esc(pid) + '">' + esc(p.name || p.projektnummer || pid) + '</option>';
-    })
-    .join('');
+  sel.innerHTML = projektOptionen(db, projektIdsSortiert(db));
   // Vorwahl aus „In Stunden überführen“ hat Vorrang.
   const vorwahl = sel.dataset.vorwahl;
   delete sel.dataset.vorwahl;
@@ -186,15 +180,10 @@ function stTabRendern() {
 
   dateien.forEach((e) => {
     const zeilen = e.stunden && e.stunden.length ? e.stunden : stVorschlag(e, art);
-    const dat = e.datum ? new Date(e.datum).toLocaleDateString('de-DE') : '';
-    const su = stundenSumme(e);
-    summe += su;
+    summe += stundenSumme(e);
     html += '<tr class="bg-blau-h"><td colspan="3" style="font-weight:700">' +
-      '<span class="st-status">' + statusIcon(e) + '</span> ' + (TYP_NAMEN[e.typ] || esc(e.typ)) +
-      (e.nummer ? ' Nr. ' + esc(e.nummer) : '') +
-      (e.typ === 'termin'
-        ? (dat ? ' am ' + dat : '') + (e.bezeichnung ? ' – ' + esc(e.bezeichnung) : '')
-        : (dat ? ' · Begehung am ' + dat : '') + ' <span style="font-weight:400;color:#666">(' + esc(e.datei) + ')</span>') +
+      '<span class="st-status">' + statusIcon(e) + '</span> ' + esc(eintragTitel(e)) +
+      (e.typ === 'termin' ? '' : ' <span style="font-weight:400;color:#666">(' + esc(e.datei) + ')</span>') +
       '</td>' +
       '<td style="white-space:nowrap"><button class="kein-druck" title="Weitere Zeile / weiteren Tag zu diesem Eintrag hinzufügen" data-aktion="st-zeile-plus" data-datei="' + encodeURIComponent(e.datei) + '">＋</button>' +
       '<button class="kein-druck" title="Ganzen Eintrag entfernen" style="color:#a00" data-aktion="st-eintrag-entfernen" data-datei="' + encodeURIComponent(e.datei) + '">🗑</button></td></tr>';
@@ -217,12 +206,15 @@ function stTabRendern() {
 async function stEintragEntfernen(btn) {
   const pid = document.getElementById('stProjekt').value;
   const datei = decodeURIComponent(btn.dataset.datei);
-  if (!pid || !confirm('Eintrag „' + datei + '“ mit allen erfassten Zeilen aus der Stundentabelle entfernen?\n(Die Protokolldatei selbst bleibt.)')) return;
+  if (!pid || !confirm('Eintrag „' + datei + '“ mit allen erfassten Zeilen aus der Stundentabelle entfernen?\n(Eine Protokolldatei selbst bleibt.)')) return;
+  const proDatei = tabelleLesen(); // ungespeicherte Eingaben der übrigen Einträge behalten
   const ordner = await grundordnerHolen(true);
   if (!ordner) return;
   const db = await dbAendern(ordner, (db) => {
     const p = db.projekte[pid];
-    if (p && p.eintraege) delete p.eintraege[datei];
+    if (!p || !p.eintraege) return;
+    delete p.eintraege[datei];
+    zeilenUebernehmen(p, proDatei);
   });
   dbSetzen(db);
   stTabRendern();
@@ -270,6 +262,14 @@ function tabelleLesen() {
   return proDatei;
 }
 
+// Eingesammelte Zeilen in die Einträge eines Projekts schreiben (nur
+// Einträge, die es dort noch gibt).
+function zeilenUebernehmen(p, proDatei) {
+  Object.keys(proDatei).forEach((d) => {
+    if (p.eintraege && p.eintraege[d]) p.eintraege[d].stunden = proDatei[d];
+  });
+}
+
 // Termin ohne Protokoll nachtragen (eigener Eintrag). Ungespeicherte
 // Eingaben in der Tabelle werden dabei mitgespeichert.
 async function stTerminPlus() {
@@ -285,7 +285,7 @@ async function stTerminPlus() {
     const p = db.projekte[pid];
     if (!p) return;
     p.eintraege = p.eintraege || {};
-    Object.keys(proDatei).forEach((d) => { if (p.eintraege[d]) p.eintraege[d].stunden = proDatei[d]; });
+    zeilenUebernehmen(p, proDatei);
     const e = { typ: 'termin', datum, bezeichnung: bezeichnung || 'Termin' };
     e.stunden = stVorschlag(e, abrechnungVon(p));
     p.eintraege['termin-' + datum + '-' + Date.now().toString(36)] = e;
@@ -304,19 +304,13 @@ async function stTabSpeichern() {
 
   const ordner = await grundordnerHolen(true);
   if (!ordner) return;
-  let gesamt = 0;
   const db = await dbAendern(ordner, (db) => {
-    const p = db.projekte[pid];
-    if (!p) return;
-    Object.keys(proDatei).forEach((datei) => {
-      if (p.eintraege[datei]) {
-        p.eintraege[datei].stunden = proDatei[datei];
-        gesamt += stundenSumme(p.eintraege[datei]);
-      }
-    });
+    if (db.projekte[pid]) zeilenUebernehmen(db.projekte[pid], proDatei);
   });
   dbSetzen(db);
-  document.getElementById('stStatus').textContent = 'Gespeichert – ' + gesamt + ' ' + einheit(db.projekte[pid], true) + ' im Projekt.';
+  const p = db.projekte[pid];
+  const gesamt = p ? Object.values(p.eintraege || {}).reduce((s, e) => s + stundenSumme(e), 0) : 0;
+  document.getElementById('stStatus').textContent = 'Gespeichert – ' + gesamt + ' ' + einheit(p, true) + ' im Projekt.';
   stTabRendern();
 }
 
@@ -327,15 +321,7 @@ function exProjekteFuellen(wunsch) {
   const db = dbHolen();
   if (!db) { document.getElementById('exStatus').textContent = 'Noch keine Projektdaten geladen.'; return; }
   const vorher = wunsch || sel.value;
-  const ids = Object.keys(db.projekte).sort((a, b) =>
-    (db.projekte[a].name || '').localeCompare(db.projekte[b].name || '')
-  );
-  sel.innerHTML = ids
-    .map((pid) => {
-      const p = db.projekte[pid];
-      return '<option value="' + esc(pid) + '">' + esc(p.name || p.projektnummer || pid) + '</option>';
-    })
-    .join('');
+  sel.innerHTML = projektOptionen(db, projektIdsSortiert(db));
   if (vorher && db.projekte[vorher]) sel.value = vorher;
   exMonateFuellen();
 }
@@ -388,7 +374,7 @@ function zettelBlock(p, einst, mkey, mz) {
     '<th class="mitte">(LE) ' + (tag ? 'Tage' : 'Std.') + '</th><th>Datum</th><th>Beschreibung</th></tr>';
 
   mz.forEach((z, i) => {
-    const d = z.datum ? z.datum.split('-').reverse().join('.') : '';
+    const d = datumDeutsch(z.datum);
     const rest = '<td class="mitte">' + z.std + '</td><td>' + esc(d) + '</td><td>' + esc(z.beschreibung) + '</td>';
     if (i === 0) {
       html += '<tr><td class="mitte" rowspan="' + mz.length + '">1</td>' +
@@ -408,16 +394,15 @@ function zettelBlock(p, einst, mkey, mz) {
 // ---------- Initialisierung ----------
 
 export function stundenTabInit(mount) {
-  const section = document.createElement('section');
-  section.className = 'tab';
-  section.id = 'tab-stunden';
-  section.innerHTML = stundenTabHtml();
-  mount.appendChild(section);
+  const section = reiterAnlegen(mount, 'tab-stunden', stundenTabHtml());
 
   section.querySelectorAll('[data-st]').forEach((btn) => {
     btn.addEventListener('click', () => stBereich(btn.dataset.st));
   });
-  document.getElementById('stProjekt').addEventListener('change', stTabRendern);
+  document.getElementById('stProjekt').addEventListener('change', () => {
+    stTabRendern();
+    exProjekteFuellen(document.getElementById('stProjekt').value); // Export zieht mit
+  });
   document.getElementById('exProjekt').addEventListener('change', () => {
     // Auswahl im Export auch fürs Erfassen übernehmen (gleiches Projekt).
     const st = document.getElementById('stProjekt');
@@ -425,7 +410,6 @@ export function stundenTabInit(mount) {
     if ([...st.options].some((o) => o.value === ex.value)) { st.value = ex.value; stTabRendern(); }
     exMonateFuellen();
   });
-  document.getElementById('stProjekt').addEventListener('change', () => exProjekteFuellen(document.getElementById('stProjekt').value));
   document.getElementById('exMonat').addEventListener('change', exVorschau);
 
   section.addEventListener('click', (e) => {
@@ -438,7 +422,7 @@ export function stundenTabInit(mount) {
       case 'st-termin-plus': stTerminPlus(); break;
       case 'st-zeile-entfernen': btn.closest('tr').remove(); break;
       case 'einst-speichern': einstellungenSpeichern(); break;
-      // ex-pdf / ex-xlsx: verdrahtet in export/xlsx-export.js (Stufe 5)
+      // ex-pdf / ex-xlsx: verdrahtet in export/xlsx-export.js
     }
   });
 }

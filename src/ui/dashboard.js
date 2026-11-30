@@ -6,8 +6,7 @@
 // Shapefile-Flächen in ui/shapefiles.js – diese Datei bindet alle drei
 // nur noch ein und kümmert sich um Laden/Rendern der Übersicht.
 
-import { esc, statusText } from '../core/util.js';
-import { TYP_NAMEN } from '../config/konstanten.js';
+import { esc, statusText, datumDeutsch } from '../core/util.js';
 import { grundordnerHolen, waehleGrundordner, gespeicherterGrundordner, istDesktop, dateiSchreiben } from '../core/storage/index.js';
 import { KENNUNG_DATEI, kennungVorlage } from '../config/grundordner.js';
 import { dbLesen } from '../core/db.js';
@@ -18,8 +17,9 @@ import { haftungshinweisLaden } from './haftungshinweis.js';
 import { grundordnerPruefen, bekannterPfad, istGekennzeichnet } from './grundordnerpruefung.js';
 import { teamAnzeigen, teamInit } from './team.js';
 import { projektlistenInit } from './projektlisten.js';
-import { aktenzeichenListe, hauptAktenzeichen, verteilerListe } from '../domain/projekt.js';
+import { aktenzeichenListe, hauptAktenzeichen, verteilerListe, projektIdsSortiert, projektStatus } from '../domain/projekt.js';
 import { shapefilesInit } from './shapefiles.js';
+import { reiterAnlegen } from './tabs.js';
 import {
   projektformularInit,
   setAufAenderung,
@@ -28,7 +28,7 @@ import {
   projektStatusSetzen,
   projektLoeschenMitBestaetigung,
 } from './projektformular.js';
-import { statusIcon, stundenSumme, einheit } from '../domain/stunden.js';
+import { statusIcon, eintragTitel, stundenSumme, einheit, abrechnungVon } from '../domain/stunden.js';
 
 // ---------- HTML des Übersicht-Reiters ----------
 
@@ -50,8 +50,8 @@ Jedes Projekt (Reiter „Projekte“) kann einen Protokollordner bekommen – do
   <button class="haupt-knopf" data-aktion="grundordner-festlegen">📂 Grundordner festlegen</button>
   <span id="grundordnerStatus" style="margin-left:10px; color:#555;">Noch nicht festgelegt.</span>
 </p>
-<p class="nur-web" style="font-size:11.5px; color:#777;">Ordner-Verknüpfungen merkt sich der Browser pro Person (Chromium/Chrome/Edge);
-Kolleginnen verknüpfen die Ordner bei der ersten Nutzung einmal selbst.</p>
+<p class="nur-web" style="font-size:11.5px; color:#777;">Den Grundordner merkt sich der Browser pro Person (Chromium/Chrome/Edge).
+Protokollordner stehen in der Datenbank; als Startordner für „Speichern unter…“ muss ihn jede*r im eigenen Browser einmal über 📂 wählen.</p>
 <p class="nur-web" style="font-size:11.5px; color:#777;">Firmen stehen im Grundordner in <code>firmen.txt</code>
 (je Zeile: <code>Firmenname | Logo-Datei | Farbe | Adresse</code>), die Logos im Unterordner <code>logos</code>.
 Fehlt die Datei, legt die App sie beim Verbinden mit den Standard-Firmen an.
@@ -92,7 +92,7 @@ ${logo()}
       <option value="alle">Alle Projekte</option>
     </select>
   </label>
-  <span id="scanStatus" style="color:#555;"></span>
+  <span id="projektMeldung" style="color:#555;"></span>
 </div>
 <div class="kein-druck projektformular" id="npDetails" style="display:none">
 <h3 id="npTitel">Neues Projekt anlegen</h3>
@@ -259,16 +259,16 @@ function neuZeichnen(db) {
   startRendern(db);
 }
 
+// Gewählter Status-Filter der Projekttabelle (Standard: aktuelle Projekte).
+function statusFilter() {
+  const sel = document.getElementById('projektStatusFilter');
+  return sel ? sel.value : 'aktuell';
+}
+
 function uebersichtRendern(db) {
   const ziel = document.getElementById('uebersichtErgebnis');
-  const filterSel = document.getElementById('projektStatusFilter');
-  const filter = filterSel ? filterSel.value : 'aktuell';
-  const alleIds = Object.keys(db.projekte);
-  const ids = alleIds.filter((pid) => {
-    const s = db.projekte[pid].status || 'aktuell';
-    return filter === 'alle' || s === filter;
-  });
-  if (!alleIds.length) {
+  const ids = projektIdsSortiert(db, statusFilter());
+  if (!Object.keys(db.projekte).length) {
     ziel.innerHTML = '<p>Noch keine Projekte angelegt. Über „＋ Projekt anlegen“ starten.</p>';
     return;
   }
@@ -281,19 +281,17 @@ function uebersichtRendern(db) {
     '<th>Projekt</th><th>Projektnummer</th><th>Ort</th><th>Status</th>' +
     '<th>Σ Std./Tage</th><th class="kein-druck">Aktionen</th></tr>';
 
-  ids.sort((a, b) => (db.projekte[a].name || '').localeCompare(db.projekte[b].name || '')).forEach((pid) => {
+  ids.forEach((pid) => {
     const p = db.projekte[pid];
-    // Kopien – die Objekte im Zustand nicht verändern.
-    const dateien = Object.keys(p.eintraege).map((k) => ({ ...p.eintraege[k], datei: k }));
+    // Kopien – die Objekte im Zustand nicht verändern. Neueste zuerst.
+    const dateien = Object.keys(p.eintraege || {}).map((k) => ({ ...p.eintraege[k], datei: k }));
     const stdSumme = dateien.reduce((s, e) => s + stundenSumme(e), 0);
     const liste = dateien
-      .sort((a, b) => (b.geaendert || 0) - (a.geaendert || 0))
+      .sort((a, b) => (b.datum || '').localeCompare(a.datum || ''))
       .map((d) => {
-        const dat = d.datum ? new Date(d.datum).toLocaleDateString('de-DE') : '';
         const su = stundenSumme(d);
-        return '<li>' + statusIcon(d) + ' ' + esc(d.datei) + ' – ' + (TYP_NAMEN[d.typ] || esc(d.typ)) +
-          (d.nummer ? ' Nr. ' + esc(d.nummer) : '') +
-          (dat ? ', Begehung am ' + dat : '') +
+        return '<li>' + statusIcon(d) + ' ' + esc(eintragTitel(d)) +
+          (d.typ === 'termin' ? '' : ' <span style="color:#777">(' + esc(d.datei) + ')</span>') +
           (su > 0 ? ' – <b>' + su + ' ' + einheit(p, true) + '</b>' : ' – <i>noch keine Stunden → Reiter „🕒 Stunden“</i>') + '</li>';
       })
       .join('');
@@ -318,18 +316,17 @@ function uebersichtRendern(db) {
           (p.hauptverantwortlich ? '· 👤 ' + esc(p.hauptverantwortlich) +
             (p.zweitverantwortlich ? ' (Vertr.: ' + esc(p.zweitverantwortlich) + ')' : '') : '') +
           (p.start || p.ende
-            ? '· 📅 ' + (p.start ? new Date(p.start).toLocaleDateString('de-DE') : '?') +
-              ' – ' + (p.ende ? new Date(p.ende).toLocaleDateString('de-DE') : '?')
+            ? '· 📅 ' + (datumDeutsch(p.start) || '?') + ' – ' + (datumDeutsch(p.ende) || '?')
             : '') + '</div>'
         : '') + '</td>' +
-      '<td class="mitte">' + statusLabel[p.status || 'aktuell'] + '</td>' +
+      '<td class="mitte">' + statusLabel[projektStatus(p)] + '</td>' +
       '<td class="mitte"><b>' + stdSumme + '</b> <span style="font-size:11px;color:#666">' + einheit(p, true) + '</span></td>' +
       '<td class="kein-druck"><div class="projekt-aktionen">' +
       '<button class="ordner-knopf" data-aktion="projekt-ordner-verknuepfen" data-pid="' + esc(pid) + '" title="' +
         (p.ordner ? 'Protokollordner: ' + esc(p.ordner.pfad || p.ordner.name) + ' – klicken zum Ändern' : 'Protokollordner wählen (Startordner für „Speichern unter…“)') + '">📂' +
         (p.ordner ? ' ' + esc(p.ordner.name) : '') + '</button>' +
       '<button class="ordner-knopf" data-aktion="projekt-bearbeiten" data-pid="' + esc(pid) + '">✎</button>' +
-      ((p.status || 'aktuell') === 'abgeschlossen'
+      (projektStatus(p) === 'abgeschlossen'
         ? '<button class="ordner-knopf" data-aktion="projekt-reaktivieren" data-pid="' + esc(pid) + '">↩ Reaktivieren</button>'
         : (p.status === 'geplant'
           ? '<button class="ordner-knopf" data-aktion="projekt-starten" data-pid="' + esc(pid) + '">▶ Starten</button>'
@@ -352,59 +349,42 @@ function azText(p) {
 
 function startRendern(db) {
   if (!document.getElementById('startZahlen')) return;
-  const filterSel = document.getElementById('projektStatusFilter');
-  const filter = filterSel ? filterSel.value : 'aktuell';
-  const alleIds = Object.keys(db.projekte);
-  const ids = alleIds.filter((pid) => {
-    const s = db.projekte[pid].status || 'aktuell';
-    return filter === 'alle' || s === filter;
-  });
-  let protokolle = 0;
+  const ids = projektIdsSortiert(db, statusFilter());
+  // Protokolle und Termine zählen; Stunden und Tage getrennt summieren
+  // (Projekte mit Stundensatz bzw. Tagessatz).
+  let eintraege = 0;
   let stunden = 0;
+  let tage = 0;
   ids.forEach((pid) => {
     const p = db.projekte[pid];
-    Object.keys(p.eintraege || {}).forEach((k) => {
-      protokolle++;
-      stunden += stundenSumme(p.eintraege[k]);
+    Object.values(p.eintraege || {}).forEach((e) => {
+      eintraege++;
+      if (abrechnungVon(p) === 'tag') tage += stundenSumme(e);
+      else stunden += stundenSumme(e);
     });
   });
 
   // Status-Aufschlüsselung: immer über ALLE Projekte, unabhängig vom
-  // Anzeigen-Filter oben – so bleibt der Gesamtüberblick sichtbar, egal
-  // welcher Status gerade in der Tabelle gefiltert ist.
-  let aktuellN = 0;
-  let geplantN = 0;
-  let abgeschlossenN = 0;
-  alleIds.forEach((pid) => {
-    const s = db.projekte[pid].status || 'aktuell';
-    if (s === 'geplant') geplantN++;
-    else if (s === 'abgeschlossen') abgeschlossenN++;
-    else aktuellN++;
-  });
+  // Anzeigen-Filter oben – so bleibt der Gesamtüberblick sichtbar.
+  const anzahl = { aktuell: 0, geplant: 0, abgeschlossen: 0 };
+  Object.values(db.projekte).forEach((p) => { anzahl[projektStatus(p)] = (anzahl[projektStatus(p)] || 0) + 1; });
 
+  const kachel = (zahl, text) => '<div class="dash-kachel"><b>' + zahl + '</b><span>' + text + '</span></div>';
   document.getElementById('startZahlen').innerHTML =
-    '<div class="dash-kachel"><b>' + ids.length + '</b><span>Projekte</span></div>' +
-    '<div class="dash-kachel"><b>' + protokolle + '</b><span>Protokolle</span></div>' +
-    '<div class="dash-kachel"><b>' + stunden + '</b><span>Σ Stunden</span></div>' +
-    '<div class="dash-kachel"><b>' + aktuellN + '</b><span>▶ Aktuell</span></div>' +
-    '<div class="dash-kachel"><b>' + geplantN + '</b><span>🕓 Geplant</span></div>' +
-    '<div class="dash-kachel"><b>' + abgeschlossenN + '</b><span>✔ Abgeschlossen</span></div>';
+    kachel(ids.length, 'Projekte') +
+    kachel(eintraege, 'Einträge') +
+    kachel(stunden, 'Σ Stunden') +
+    (tage ? kachel(tage, 'Σ Tage') : '') +
+    kachel(anzahl.aktuell, '▶ Aktuell') +
+    kachel(anzahl.geplant, '🕓 Geplant') +
+    kachel(anzahl.abgeschlossen, '✔ Abgeschlossen');
 }
 
 // ---------- Initialisierung ----------
 
-function sectionAnlegen(mount, id, html, aktiv) {
-  const section = document.createElement('section');
-  section.className = aktiv ? 'tab aktiv' : 'tab';
-  section.id = id;
-  section.innerHTML = html;
-  mount.appendChild(section);
-  return section;
-}
-
 export function uebersichtTabInit(mount) {
-  const uebersicht = sectionAnlegen(mount, 'tab-uebersicht', uebersichtTabHtml(), true);
-  const projekte = sectionAnlegen(mount, 'tab-projekte', projekteTabHtml(), false);
+  const uebersicht = reiterAnlegen(mount, 'tab-uebersicht', uebersichtTabHtml(), true);
+  const projekte = reiterAnlegen(mount, 'tab-projekte', projekteTabHtml(), false);
 
   // Untermodule verdrahten. Jedes hört selbst auf seine Section, nur nach
   // seinen eigenen data-aktion-Werten filternd – keine Überschneidung.
