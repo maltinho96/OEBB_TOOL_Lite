@@ -94,10 +94,11 @@ jobs:
           prerelease: false
           args: ${{ env.TAURI_ARGS }}
 
-      # Portable Windows-Version: dieselbe .exe ohne Installer, signiert für
-      # das Selbst-Update (latest-portable.json, siehe lib.rs „Portable Version“).
+      # Portable Windows-Version: dieselbe .exe ohne Installer. Mit Schlüssel
+      # zusätzlich signiert + latest-portable.json fürs Selbst-Update
+      # (siehe lib.rs „Portable Version“); ohne Schlüssel nur die .exe.
       - name: Portable Version ins Release legen
-        if: runner.os == 'Windows' && env.HAT_SCHLUESSEL == 'true'
+        if: runner.os == 'Windows'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -108,18 +109,22 @@ jobs:
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
           EXE=$(ls src-tauri/target/release/oebb-tool.exe src-tauri/target/release/OEBB-Tool.exe 2>/dev/null | head -1)
           cp "$EXE" OEBB-Tool-portable.exe
-          npx tauri signer sign OEBB-Tool-portable.exe
-          VERSION="$VERSION" node -e '
-            const fs = require("fs"), v = process.env.VERSION;
-            fs.writeFileSync("latest-portable.json", JSON.stringify({
-              version: v,
-              pub_date: new Date().toISOString(),
-              platforms: { "windows-x86_64": {
-                signature: fs.readFileSync("OEBB-Tool-portable.exe.sig", "utf8").trim(),
-                url: "https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases/download/desktop-v" + v + "/OEBB-Tool-portable.exe",
-              } },
-            }, null, 2));'
-          gh release upload "desktop-v$VERSION" OEBB-Tool-portable.exe latest-portable.json --clobber
+          DATEIEN="OEBB-Tool-portable.exe"
+          if [ "$HAT_SCHLUESSEL" = "true" ]; then
+            npx tauri signer sign OEBB-Tool-portable.exe
+            VERSION="$VERSION" node -e '
+              const fs = require("fs"), v = process.env.VERSION;
+              fs.writeFileSync("latest-portable.json", JSON.stringify({
+                version: v,
+                pub_date: new Date().toISOString(),
+                platforms: { "windows-x86_64": {
+                  signature: fs.readFileSync("OEBB-Tool-portable.exe.sig", "utf8").trim(),
+                  url: "https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases/download/desktop-v" + v + "/OEBB-Tool-portable.exe",
+                } },
+              }, null, 2));'
+            DATEIEN="$DATEIEN latest-portable.json"
+          fi
+          gh release upload "desktop-v$VERSION" $DATEIEN --clobber
 
   # Android-App (APK, eigenständig – die Web-App steckt in der APK). Mit den Secrets ANDROID_KEYSTORE_BASE64 und
   # ANDROID_KEYSTORE_PASSWORD wird sie signiert und ins Release gelegt.
