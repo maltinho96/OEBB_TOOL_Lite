@@ -1,6 +1,6 @@
 [package]
 name = "oebb-tool"
-version = "0.7.4"
+version = "0.7.5"
 description = "ÖBB-Tool – Protokolle der ökologischen Baubegleitung (Desktop)"
 edition = "2021"
 
@@ -25,6 +25,8 @@ base64 = "0.22"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
+# Portable Version: laufende .exe beim Update ersetzen
+self-replace = "1"
 
 [profile.release]
 codegen-units = 1

@@ -341,6 +341,75 @@ async fn pdf_speichern(pfad: String) -> Result<(), String> {
     Err("PDF speichern gibt es nur im Windows-Programm".into())
 }
 
+// ---------- Portable Version (nur Windows) ----------
+// Für Rechner, auf denen kein Installer ohne Admin-Rechte läuft: dieselbe
+// .exe einfach in einen eigenen Ordner legen und starten. Updates tauscht
+// das Programm dann selbst aus (neue .exe von GitHub laden, Signatur prüfen,
+// laufende .exe ersetzen) – ohne Installer, also ohne Admin-Rechte.
+// Erkennung: Neben der installierten Version liegt uninstall.exe.
+const PORTABEL_URL: &str = "https://github.com/maltinho96/OEBB_TOOL_Lite/releases/latest/download/latest-portable.json";
+
+#[derive(Serialize)]
+struct PortabelUpdate {
+    version: String,
+    notizen: Option<String>,
+}
+
+#[tauri::command]
+fn ist_portabel() -> bool {
+    cfg!(windows)
+        && std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| !d.join("uninstall.exe").exists()))
+            .unwrap_or(false)
+}
+
+async fn portabel_suchen(app: &tauri::AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let url = tauri::Url::parse(PORTABEL_URL).map_err(fehler)?;
+    app.updater_builder()
+        .endpoints(vec![url])
+        .map_err(fehler)?
+        .build()
+        .map_err(fehler)?
+        .check()
+        .await
+        .map_err(fehler)
+}
+
+#[tauri::command]
+async fn portabel_pruefen(app: tauri::AppHandle) -> Result<Option<PortabelUpdate>, String> {
+    if !ist_portabel() {
+        return Ok(None);
+    }
+    Ok(portabel_suchen(&app).await?.map(|u| PortabelUpdate { version: u.version.clone(), notizen: u.body.clone() }))
+}
+
+#[tauri::command]
+async fn portabel_installieren(app: tauri::AppHandle) -> Result<(), String> {
+    if !ist_portabel() {
+        return Err("Nur in der portablen Version".into());
+    }
+    let update = portabel_suchen(&app).await?.ok_or("Kein Update gefunden")?;
+    // download() prüft die Signatur (Schlüssel aus tauri.conf.json).
+    let daten = update.download(|_, _| {}, || {}).await.map_err(fehler)?;
+    let tmp = std::env::temp_dir().join(format!("oebb-tool-{}.exe", update.version));
+    fs::write(&tmp, &daten).map_err(fehler)?;
+    let erg = exe_ersetzen(&tmp);
+    let _ = fs::remove_file(&tmp);
+    erg
+}
+
+#[cfg(windows)]
+fn exe_ersetzen(neu: &Path) -> Result<(), String> {
+    self_replace::self_replace(neu).map_err(|e| format!("Programmdatei konnte nicht ersetzt werden (Schreibrecht im Ordner?): {e}"))
+}
+
+#[cfg(not(windows))]
+fn exe_ersetzen(_neu: &Path) -> Result<(), String> {
+    Err("Nur unter Windows".into())
+}
+
 #[tauri::command]
 async fn speicherort_waehlen(
     app: tauri::AppHandle,
@@ -590,7 +659,10 @@ pub fn run() {
             speicherort_waehlen,
             datei_oeffnen,
             pdf_speichern,
-            mail_oeffnen
+            mail_oeffnen,
+            ist_portabel,
+            portabel_pruefen,
+            portabel_installieren
         ])
         .run(tauri::generate_context!())
         .expect("ÖBB-Tool konnte nicht gestartet werden");

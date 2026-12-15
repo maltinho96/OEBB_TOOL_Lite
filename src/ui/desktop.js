@@ -15,26 +15,43 @@ export function externOeffnen(url) {
   return Promise.resolve();
 }
 
+const updateFrage = (version, notizen) => window.confirm('Neue Version des ÖBB-Tools verfügbar: ' + version +
+  (notizen ? '\n\n' + notizen : '') + '\n\nJetzt installieren? (Das Programm startet danach neu.)');
+
+async function updateAusfuehren(installieren) {
+  try {
+    await installieren();
+    await window.__TAURI__.process.relaunch();
+  } catch (e) {
+    alert('Update fehlgeschlagen:\n' + (e && e.message ? e.message : e));
+  }
+}
+
+// Portable Windows-Version (ohne Installer, keine Admin-Rechte): das
+// Programm tauscht seine .exe selbst aus (siehe lib.rs).
+async function portabelUpdate() {
+  const aufruf = window.__TAURI__.core.invoke;
+  let u;
+  try {
+    u = await aufruf('portabel_pruefen');
+  } catch {
+    return; // offline o. ä.
+  }
+  if (u && updateFrage(u.version, u.notizen)) await updateAusfuehren(() => aufruf('portabel_installieren'));
+}
+
 async function nachUpdateSuchen() {
   const u = window.__TAURI__.updater;
   // Ubuntu: Updates kommen über apt (sudo apt upgrade), nicht über das Programm.
   if (!u || /linux/i.test(navigator.userAgent)) return;
+  if (await window.__TAURI__.core.invoke('ist_portabel').catch(() => false)) return portabelUpdate();
   let update;
   try {
     update = await u.check();
   } catch {
     return; // offline o. ä. – beim nächsten Start wieder
   }
-  if (!update) return;
-  const ja = window.confirm('Neue Version des ÖBB-Tools verfügbar: ' + update.version +
-    (update.body ? '\n\n' + update.body : '') + '\n\nJetzt installieren? (Das Programm startet danach neu.)');
-  if (!ja) return;
-  try {
-    await update.downloadAndInstall();
-    await window.__TAURI__.process.relaunch();
-  } catch (e) {
-    alert('Update fehlgeschlagen:\n' + (e && e.message ? e.message : e));
-  }
+  if (update && updateFrage(update.version, update.body)) await updateAusfuehren(() => update.downloadAndInstall());
 }
 
 // Browser (GitHub Pages): als App installierbar + offline nutzbar machen.
