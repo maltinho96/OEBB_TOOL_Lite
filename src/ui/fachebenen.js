@@ -18,6 +18,7 @@ import {
 } from '../domain/fachebenen.js';
 import { druckbildPlanen } from './kartenbild.js';
 import { esc } from '../core/util.js';
+import { beschriftungPlatzieren } from '../domain/beschriftung.js';
 import { dbHolen } from '../core/zustand.js';
 
 const FARBEN = ['#7b2cbf', '#e76f00', '#00897b', '#c2185b', '#5d4037', '#1565c0'];
@@ -217,23 +218,34 @@ function wfsEbene(karte, e, farbe) {
   // Objekten. Als Marker, damit ui/kartenbild.js sie mitdruckt.
   const beschriftung = L.layerGroup();
   const ebene = L.layerGroup([gruppe, beschriftung]);
+  // Nummern dicht stehender Objekte so setzen, dass sie sich nicht
+  // überdecken (domain/beschriftung.js): daneben, abgerückt mit Linie oder
+  // zusammengefasst („54–58“). Bei jedem Verschieben/Zoomen neu berechnet.
   function nummernZeigen() {
     beschriftung.clearLayers();
     if (!e.nummer) return '';
     const b = karte.getBounds();
-    const liste = [];
+    const punkte = [];
     gruppe.eachLayer((l) => {
       const p = l.feature && l.feature.properties;
       const v = p ? p[e.nummer] : null;
       if (v == null || v === '') return;
       const ll = l.getLatLng ? l.getLatLng() : l.getBounds().getCenter();
-      if (b.contains(ll)) liste.push([ll, String(v).slice(0, 14)]);
+      if (!b.contains(ll)) return;
+      const px = karte.latLngToContainerPoint(ll);
+      punkte.push({ x: px.x, y: px.y, text: String(v).slice(0, 14), ll });
     });
-    if (liste.length > MAX_NUMMERN) return 'Für die Nummern weiter hineinzoomen (' + liste.length.toLocaleString('de-DE') + ' Objekte im Ausschnitt).';
-    liste.forEach(([ll, t]) => {
-      const breite = Math.round(8 + t.length * 6.2);
-      const m = L.marker(ll, {
-        icon: L.divIcon({ className: 'eb-nummer', html: esc(t), iconSize: [breite, 14], iconAnchor: [-5, 7] }),
+    if (punkte.length > MAX_NUMMERN) return 'Für die Nummern weiter hineinzoomen (' + punkte.length.toLocaleString('de-DE') + ' Objekte im Ausschnitt).';
+    const groesse = karte.getSize();
+    const breite = (t) => Math.round(8 + t.length * 6.2);
+    beschriftungPlatzieren(punkte, { w: groesse.x, h: groesse.y }, breite, 14).forEach((s) => {
+      const p = punkte[s.punkt];
+      if (s.linie) {
+        L.polyline([p.ll, karte.containerPointToLatLng([s.linie[2], s.linie[3]])],
+          { renderer, color: farbe, weight: 1, opacity: 0.9, interactive: false }).addTo(beschriftung);
+      }
+      const m = L.marker(p.ll, {
+        icon: L.divIcon({ className: 'eb-nummer', html: esc(s.text), iconSize: [s.w, s.h], iconAnchor: [p.x - s.x, p.y - s.y] }),
         interactive: false,
         keyboard: false,
       });
