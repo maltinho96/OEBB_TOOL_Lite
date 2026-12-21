@@ -1,18 +1,20 @@
 // Kartenreiter: Fachdaten-Ebenen (WMS/WFS) pro Projekt verwalten.
+// Standard-Ebenen (db.standardEbenen) stehen in jedem Projekt in der Tabelle
+// und lassen sich dort nur an-/ausschalten (p.standardAn); verwaltet werden
+// sie unter „⚙ Standard-Ebenen verwalten“.
 //   Projekt (oben in der Leiste) -> Link einfügen -> Typ/Ebene prüfen (GetCapabilities)
 //   -> Name und Zoomstufe -> übernehmen. Gespeichert in p.ebenen der
 //   gemeinsamen Datenbank; angezeigt im Kartenreiter und in den Karten über
 //   den Foto-Blöcken der Protokolle (nicht im Übersichtsplan).
 
-import L from 'leaflet';
 import { esc, statusText } from '../core/util.js';
 import { grundordnerHolen } from '../core/storage/index.js';
 import { dbAendern } from '../core/db.js';
-import { dbSetzen, projektAktiv, projektAktivDaten } from '../core/zustand.js';
+import { dbSetzen, dbHolen, projektAktiv, projektAktivDaten } from '../core/zustand.js';
 import {
-  ebenenListe, dienstAusLink, capabilitiesUrl, ebenenAusCapabilities, STANDARD_MINZOOM,
+  ebenenListe, projektEbenen, standardEbenen, dienstAusLink, capabilitiesUrl, ebenenAusCapabilities, STANDARD_MINZOOM,
 } from '../domain/fachebenen.js';
-import { fachebenenAnwenden, ebenenMeldung, ebenenFarbe, ebenenFelder } from './fachebenen.js';
+import { fachebenenAnwenden, ebenenMeldung, ebenenFarbe, ebenenFelder, projektOrt } from './fachebenen.js';
 
 let karte = null;      // Leaflet-Karte des Reiters
 let entwurf = null;    // Ebene, die gerade hinzugefügt wird
@@ -26,17 +28,57 @@ export const EBENEN_HTML = `
 <p class="eb-warn" id="ebOhneOrt" hidden>⚠ Für dieses Projekt ist weder eine Nadel noch eine Fläche hinterlegt – die Karte kann nicht
 hinspringen. Im Reiter „Projekte“ beim Projekt auf ✎ klicken und eine Nadel setzen (oder selbst hineinzoomen).</p>
 <p class="eb-info">Links aus Geoportalen (z. B. Schutzgebiete, Biotope, Gewässer) einfügen. Eine Ebene erscheint erst ab
-ihrer Zoomstufe – auch in den Karten über den Fotos der Protokolle dieses Projekts (nicht im Übersichtsplan).</p>
+ihrer Zoomstufe – auch in den Karten über den Fotos der Protokolle dieses Projekts (nicht im Übersichtsplan).
+WFS-Objekte (z. B. Bäume) im Umkreis von 5 km um die Projekt-Nadel werden einmal geladen und dann gemerkt.</p>
 <div id="ebListe"></div>
 <div class="eb-neu kein-druck">
   <input type="url" id="ebLink" placeholder="WMS- oder WFS-Link einfügen, z. B. den GetCapabilities-Link aus dem Geoportal">
   <button class="ordner-knopf" data-aktion="eb-pruefen">＋ Ebene hinzufügen</button>
 </div>
-<div id="ebEntwurf"></div>`;
+<div id="ebEntwurf"></div>
+<details class="kein-druck eb-std"><summary>⚙ Standard-Ebenen verwalten (für alle Projekte)</summary>
+  <p class="eb-info">Standard-Ebenen stehen in jedem Projekt in der Tabelle und lassen sich dort nur an- und ausschalten.
+  Neue Standard-Ebene: beim Hinzufügen „als Standard-Ebene“ ankreuzen oder bei einer Ebene des Projekts auf ⭐ klicken.</p>
+  <div id="ebStdListe"></div>
+</details>`;
 
 const projekt = projektAktivDaten;
 
+// Eine Tabellenzeile. art: 'eigen' (Ebene des Projekts, alles änderbar),
+// 'standard' (Standard-Ebene im Projekt: nur an/aus), 'verwalten'
+// (Standard-Ebene unter „Standard-Ebenen verwalten“: alles außer an/aus).
+function zeileHtml(e, i, art) {
+  const id = esc(e.id);
+  const std = art === 'eigen' ? '' : ' data-std';
+  const m = ebenenMeldung(e.id);
+  const fest = art === 'standard';
+  const farbe = e.typ !== 'wfs' ? '<span class="eb-klein">–</span>'
+    : fest ? '<span class="eb-farbfeld" style="background:' + ebenenFarbe(i, e) + '"></span>'
+      : '<input type="color" class="eb-farbwahl" value="' + ebenenFarbe(i, e) + '" data-eb-farbe="' + id + '"' + std + ' title="Farbe ändern">';
+  const nummer = e.typ !== 'wfs' ? '<span class="eb-klein">–</span>'
+    : fest ? '<span class="eb-klein">' + esc(e.nummer || '–') + '</span>' : nummernWahl(e, std);
+  const zoom = fest ? Number(e.minZoom)
+    : '<input type="number" min="5" max="19" value="' + Number(e.minZoom) + '" data-eb-zoom="' + id + '"' + std + ' style="width:56px">';
+  const knoepfe = art === 'standard' ? ''
+    : (art === 'eigen' ? '<button class="vt-weg" data-aktion="eb-standard" data-id="' + id + '" title="Als Standard-Ebene für alle Projekte übernehmen">⭐</button>' : '') +
+      '<button class="vt-weg" data-aktion="eb-weg" data-id="' + id + '"' + std + ' title="Ebene entfernen">✕</button>';
+  return '<tr' + (fest ? ' class="eb-standard"' : '') + '>' +
+    (art === 'verwalten' ? '' : '<td class="mitte"><input type="checkbox" data-eb-an="' + id + '"' + std + (e.an ? ' checked' : '') + '></td>') +
+    '<td class="mitte">' + farbe + '</td>' +
+    '<td>' + esc(e.name) + (fest ? ' <span class="eb-stern" title="Standard-Ebene (für alle Projekte)">★ Standard</span>' : '') +
+    '<div class="eb-klein">' + esc(e.layer) + ' · ' + esc(new URL(e.url).host) + '</div>' +
+    (m && art !== 'verwalten' ? '<div class="eb-warn">' + (m.startsWith('⏳') ? '' : '⚠ ') + esc(m) + '</div>' : '') +
+    (art === 'verwalten' ? '' : '<div class="eb-warn" data-eb-minzoom="' + Number(e.minZoom) + '"' + (e.an ? '' : ' data-aus') + '></div>') + '</td>' +
+    '<td>' + e.typ.toUpperCase() + '</td>' +
+    '<td>' + nummer + '</td>' +
+    '<td>' + zoom + '</td>' +
+    '<td class="kein-druck mitte" style="white-space:nowrap">' + knoepfe + '</td></tr>';
+}
+
+const KOPF = '<th>Farbe</th><th>Ebene</th><th>Typ</th><th>Nummern aus</th><th>ab Zoom</th><th class="kein-druck"></th></tr>';
+
 function listeZeigen() {
+  standardListeZeigen();
   const ziel = document.getElementById('ebListe');
   if (!ziel) return;
   const p = projekt();
@@ -45,26 +87,20 @@ function listeZeigen() {
   const ohneOrt = document.getElementById('ebOhneOrt');
   if (ohneOrt) ohneOrt.hidden = !p || !!projektOrt(p);
   if (!p) { ziel.innerHTML = '<p style="color:#777">Zuerst oben in der Leiste ein Projekt wählen.</p>'; return; }
-  const ebenen = ebenenListe(p);
+  const ebenen = projektEbenen(p, dbHolen());
   if (!ebenen.length) { ziel.innerHTML = '<p style="color:#777">Für dieses Projekt sind noch keine Ebenen hinterlegt.</p>'; return; }
-  ziel.innerHTML = '<table class="uebersicht eb-tabelle"><tr><th>an</th><th>Farbe</th><th>Ebene</th><th>Typ</th><th>Nummern aus</th><th>ab Zoom</th><th class="kein-druck"></th></tr>' +
-    ebenen.map((e, i) => {
-      const m = ebenenMeldung(e.id);
-      return '<tr>' +
-        '<td class="mitte"><input type="checkbox" data-eb-an="' + esc(e.id) + '"' + (e.an ? ' checked' : '') + '></td>' +
-        '<td class="mitte">' + (e.typ === 'wfs'
-          ? '<input type="color" class="eb-farbwahl" value="' + ebenenFarbe(i, e) + '" data-eb-farbe="' + esc(e.id) + '" title="Farbe ändern">'
-          : '<span class="eb-klein">–</span>') + '</td>' +
-        '<td>' + esc(e.name) +
-        '<div class="eb-klein">' + esc(e.layer) + ' · ' + esc(new URL(e.url).host) + '</div>' +
-        (m ? '<div class="eb-warn">⚠ ' + esc(m) + '</div>' : '') +
-        '<div class="eb-warn" data-eb-minzoom="' + Number(e.minZoom) + '"' + (e.an ? '' : ' data-aus') + '></div></td>' +
-        '<td>' + e.typ.toUpperCase() + '</td>' +
-        '<td>' + (e.typ === 'wfs' ? nummernWahl(e) : '<span class="eb-klein">–</span>') + '</td>' +
-        '<td><input type="number" min="5" max="19" value="' + Number(e.minZoom) + '" data-eb-zoom="' + esc(e.id) + '" style="width:56px"></td>' +
-        '<td class="kein-druck mitte"><button class="vt-weg" data-aktion="eb-weg" data-id="' + esc(e.id) + '" title="Ebene entfernen">✕</button></td></tr>';
-    }).join('') + '</table>';
+  ziel.innerHTML = '<table class="uebersicht eb-tabelle"><tr><th>an</th>' + KOPF +
+    ebenen.map((e, i) => zeileHtml(e, i, e.standard ? 'standard' : 'eigen')).join('') + '</table>';
   zoomHinweise();
+}
+
+function standardListeZeigen() {
+  const ziel = document.getElementById('ebStdListe');
+  if (!ziel) return;
+  const liste = standardEbenen(dbHolen());
+  ziel.innerHTML = liste.length
+    ? '<table class="uebersicht eb-tabelle"><tr>' + KOPF + liste.map((e, i) => zeileHtml(e, i, 'verwalten')).join('') + '</table>'
+    : '<p style="color:#777">Noch keine Standard-Ebenen.</p>';
 }
 
 // Ebenen laden erst ab ihrer Zoomstufe – sonst sieht man nichts und weiß
@@ -83,29 +119,16 @@ function zoomHinweise() {
 }
 
 // Auswahl, welches Attribut als Nummer neben die Objekte geschrieben wird.
-function nummernWahl(e) {
+function nummernWahl(e, std) {
   const namen = ebenenFelder(e.id).slice();
   if (e.nummer && !namen.includes(e.nummer)) namen.unshift(e.nummer);
   if (!namen.length) return '<span class="eb-klein">erscheint, sobald Objekte geladen sind</span>';
-  return '<select data-eb-nummer="' + esc(e.id) + '"><option value="">– keine –</option>' +
+  return '<select data-eb-nummer="' + esc(e.id) + '"' + (std || '') + '><option value="">– keine –</option>' +
     namen.map((n) => '<option value="' + esc(n) + '"' + (n === e.nummer ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select>';
 }
 
 function anwenden() {
-  if (karte) fachebenenAnwenden(karte, ebenenListe(projekt()));
-}
-
-// Ort des Projekts: Nadel und/oder Flächen. null, wenn nichts davon da ist.
-function projektOrt(p) {
-  const punkte = [];
-  if (p.lat != null && p.lng != null) punkte.push([p.lat, p.lng]);
-  (p.flaechen || []).forEach((f) => {
-    const b = L.geoJSON(f.geojson).getBounds();
-    if (b && b.isValid()) { punkte.push([b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]); }
-  });
-  if (!punkte.length) return null;
-  const grenzen = L.latLngBounds(punkte);
-  return { grenzen, mitte: p.lat != null && p.lng != null ? L.latLng(p.lat, p.lng) : grenzen.getCenter() };
+  if (karte) fachebenenAnwenden(karte, projekt());
 }
 
 // Karte auf das gewählte Projekt zoomen – nah genug, dass die eingeschalteten
@@ -117,25 +140,87 @@ function zumProjekt() {
   const ort = projektOrt(p);
   if (!ort) return;
   karte.fitBounds(ort.grenzen, { padding: [40, 40], maxZoom: STANDARD_MINZOOM, animate: false });
-  const an = ebenenListe(p).filter((e) => e.an);
+  const an = projektEbenen(p, dbHolen()).filter((e) => e.an);
   const noetig = an.length ? Math.min(...an.map((e) => Number(e.minZoom) || STANDARD_MINZOOM)) : 0;
   if (karte.getZoom() < noetig) karte.setView(ort.mitte, noetig, { animate: false });
 }
 
-async function speichern(aenderung) {
-  const pid = projektAktiv();
-  if (!pid) return;
+// Änderung in die gemeinsame Datenbank schreiben, dann Liste und Karte auffrischen.
+async function dbAendernUndZeigen(fn) {
   const ordner = await grundordnerHolen(true);
   if (!ordner) { statusText('Bitte zuerst den Grundordner festlegen.'); return; }
-  const db = await dbAendern(ordner, (db) => {
+  const db = await dbAendern(ordner, fn);
+  dbSetzen(db);
+  listeZeigen();
+  anwenden();
+}
+
+// Eigene Ebenen des gewählten Projekts ändern.
+function speichern(aenderung) {
+  const pid = projektAktiv();
+  if (!pid) return Promise.resolve();
+  return dbAendernUndZeigen((db) => {
     const p = db.projekte[pid];
     if (!p) return;
     p.ebenen = Array.isArray(p.ebenen) ? p.ebenen : [];
     aenderung(p.ebenen);
   });
-  dbSetzen(db);
-  listeZeigen();
-  anwenden();
+}
+
+// Standard-Ebenen (für alle Projekte) ändern.
+function standardSpeichern(aenderung) {
+  return dbAendernUndZeigen((db) => {
+    db.standardEbenen = Array.isArray(db.standardEbenen) ? db.standardEbenen : [];
+    aenderung(db.standardEbenen, db);
+  });
+}
+
+// Eine Ebene (eigene oder Standard) ändern.
+function ebeneAendern(id, std, fn) {
+  const aendern = (l) => { const x = l.find((e2) => e2.id === id); if (x) fn(x); };
+  return std ? standardSpeichern(aendern) : speichern(aendern);
+}
+
+// Standard-Ebene im gewählten Projekt an-/ausschalten.
+function standardAnSetzen(id, an) {
+  const pid = projektAktiv();
+  if (!pid) return;
+  dbAendernUndZeigen((db) => {
+    const p = db.projekte[pid];
+    if (!p) return;
+    p.standardAn = p.standardAn || {};
+    p.standardAn[id] = an;
+  });
+}
+
+// Eigene Ebene des Projekts zur Standard-Ebene machen (bleibt hier eingeschaltet).
+function zumStandard(id) {
+  const pid = projektAktiv();
+  const e = ebenenListe(projekt()).find((x) => x.id === id);
+  if (!pid || !e || !confirm('„' + e.name + '“ als Standard-Ebene für ALLE Projekte übernehmen?\n\n' +
+    'Sie steht dann in jedem Projekt in der Tabelle (zunächst ausgeschaltet) und lässt sich dort an- und ausschalten.')) return;
+  standardSpeichern((liste, db) => {
+    const p = db.projekte[pid];
+    if (!p || !Array.isArray(p.ebenen)) return;
+    const i = p.ebenen.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    const [ebene] = p.ebenen.splice(i, 1);
+    p.standardAn = p.standardAn || {};
+    p.standardAn[id] = !!ebene.an;
+    delete ebene.an;
+    liste.push(ebene);
+  });
+}
+
+// Standard-Ebene ganz entfernen (aus allen Projekten).
+function standardEntfernen(id) {
+  const e = standardEbenen(dbHolen()).find((x) => x.id === id);
+  if (!e || !confirm('Standard-Ebene „' + e.name + '“ aus ALLEN Projekten entfernen?')) return;
+  standardSpeichern((liste, db) => {
+    const i = liste.findIndex((x) => x.id === id);
+    if (i >= 0) liste.splice(i, 1);
+    Object.values(db.projekte).forEach((p) => { if (p && p.standardAn) delete p.standardAn[id]; });
+  });
 }
 
 // ---------- Neue Ebene: prüfen und übernehmen ----------
@@ -154,6 +239,7 @@ function entwurfZeigen(meldung) {
     '<label>Ebene ' + ebeneFeld + '</label>' +
     '<label>Name <input type="text" id="ebName" value="' + esc(entwurf.name || '') + '" placeholder="z. B. Naturschutzgebiete"></label>' +
     '<label>ab Zoom <input type="number" id="ebMinZoom" min="5" max="19" value="' + STANDARD_MINZOOM + '" style="width:56px"></label>' +
+    '<label title="Steht dann in jedem Projekt in der Tabelle"><input type="checkbox" id="ebAlsStandard"> als Standard-Ebene für alle Projekte</label>' +
     '<button class="ordner-knopf" data-aktion="eb-uebernehmen">✔ Übernehmen</button>' +
     '<button class="ordner-knopf" data-aktion="eb-abbrechen">Abbrechen</button></div>';
 }
@@ -199,10 +285,21 @@ async function uebernehmen() {
     minZoom: Math.min(19, Math.max(5, parseInt(document.getElementById('ebMinZoom').value, 10) || STANDARD_MINZOOM)),
     an: true,
   };
+  const alsStandard = document.getElementById('ebAlsStandard').checked;
   entwurf = null;
   entwurfZeigen();
   document.getElementById('ebLink').value = '';
-  await speichern((liste) => liste.push(neu));
+  if (alsStandard) {
+    const pid = projektAktiv();
+    delete neu.an;
+    await standardSpeichern((liste, db) => {
+      liste.push(neu);
+      const p = db.projekte[pid];
+      if (p) { p.standardAn = p.standardAn || {}; p.standardAn[neu.id] = true; } // hier gleich an
+    });
+  } else {
+    await speichern((liste) => liste.push(neu));
+  }
   zumProjekt();
 }
 
@@ -234,18 +331,22 @@ export function ebenenverwaltungInit(section, leafletKarte) {
       const name = document.getElementById('ebName');
       if (a && name) name.value = a.titel || a.name;
     }
-    if (t.dataset.ebAn) { const id = t.dataset.ebAn; const an = t.checked; speichern((l) => { const x = l.find((e2) => e2.id === id); if (x) x.an = an; }); }
+    const std = 'std' in t.dataset; // Standard-Ebene (für alle Projekte)
+    if (t.dataset.ebAn) {
+      const id = t.dataset.ebAn; const an = t.checked;
+      if (std) standardAnSetzen(id, an); else ebeneAendern(id, false, (x) => { x.an = an; });
+    }
     if (t.dataset.ebFarbe) {
-      const id = t.dataset.ebFarbe; const f = /^#[0-9a-f]{6}$/i.test(t.value) ? t.value : '';
-      speichern((l) => { const x = l.find((e2) => e2.id === id); if (x) x.farbe = f; });
+      const f = /^#[0-9a-f]{6}$/i.test(t.value) ? t.value : '';
+      ebeneAendern(t.dataset.ebFarbe, std, (x) => { x.farbe = f; });
     }
     if (t.dataset.ebNummer !== undefined) {
-      const id = t.dataset.ebNummer; const n = t.value;
-      speichern((l) => { const x = l.find((e2) => e2.id === id); if (x) { if (n) x.nummer = n; else delete x.nummer; } });
+      const n = t.value;
+      ebeneAendern(t.dataset.ebNummer, std, (x) => { if (n) x.nummer = n; else delete x.nummer; });
     }
     if (t.dataset.ebZoom) {
-      const id = t.dataset.ebZoom; const z = Math.min(19, Math.max(5, parseInt(t.value, 10) || STANDARD_MINZOOM));
-      speichern((l) => { const x = l.find((e2) => e2.id === id); if (x) x.minZoom = z; });
+      const z = Math.min(19, Math.max(5, parseInt(t.value, 10) || STANDARD_MINZOOM));
+      ebeneAendern(t.dataset.ebZoom, std, (x) => { x.minZoom = z; });
     }
   });
   section.addEventListener('click', (e) => {
@@ -255,9 +356,11 @@ export function ebenenverwaltungInit(section, leafletKarte) {
     if (b.dataset.aktion === 'eb-hinein') zumProjekt();
     if (b.dataset.aktion === 'eb-uebernehmen') uebernehmen();
     if (b.dataset.aktion === 'eb-abbrechen') { entwurf = null; entwurfZeigen(); }
+    if (b.dataset.aktion === 'eb-standard') zumStandard(b.dataset.id);
     if (b.dataset.aktion === 'eb-weg') {
       const id = b.dataset.id;
-      if (confirm('Diese Ebene aus dem Projekt entfernen?')) speichern((l) => { const i = l.findIndex((x) => x.id === id); if (i >= 0) l.splice(i, 1); });
+      if ('std' in b.dataset) standardEntfernen(id);
+      else if (confirm('Diese Ebene aus dem Projekt entfernen?')) speichern((l) => { const i = l.findIndex((x) => x.id === id); if (i >= 0) l.splice(i, 1); });
     }
   });
   section.addEventListener('keydown', (e) => {

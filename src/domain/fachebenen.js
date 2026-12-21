@@ -5,6 +5,8 @@
 //   url   = Dienst-Adresse ohne die OGC-Standardparameter
 //   layer = WMS: LAYERS (auch mehrere, durch Komma) / WFS: TYPENAMES
 //   an    = in den Karten anzeigen
+// Dazu Standard-Ebenen für alle Projekte in db.standardEbenen (gleiche
+// Felder ohne an); je Projekt an/aus in p.standardAn = { id: true|false }.
 
 export const STANDARD_MINZOOM = 15;
 
@@ -15,6 +17,19 @@ const OGC_PARAMETER = ['service', 'request', 'version', 'layers', 'layer', 'type
 
 export function ebenenListe(p) {
   return p && Array.isArray(p.ebenen) ? p.ebenen : [];
+}
+
+// Standard-Ebenen für alle Projekte (db.standardEbenen, Felder wie oben ohne an).
+export function standardEbenen(db) {
+  return db && Array.isArray(db.standardEbenen) ? db.standardEbenen : [];
+}
+
+// Alle Ebenen eines Projekts: zuerst die Standard-Ebenen (an/aus je Projekt
+// in p.standardAn, standard: true), dann die eigenen.
+export function projektEbenen(p, db) {
+  if (!p) return [];
+  const an = p.standardAn || {};
+  return [...standardEbenen(db).map((s) => ({ ...s, an: !!an[s.id], standard: true })), ...ebenenListe(p)];
 }
 
 // Eingefügten Link zerlegen (GetCapabilities-, GetMap- oder GetFeature-Link
@@ -75,6 +90,9 @@ export function ebenenAusCapabilities(xmlText, typ, parser) {
 // EPSG:4326 im WFS 2.0 ist Breite,Länge – deshalb die URN-Schreibweise.
 export const WFS_SEITE = 5000;     // Objekte pro Anfrage
 export const WFS_HOECHSTENS = 25000; // mehr wird im Ausschnitt nicht geladen
+// Umkreis um die Projekt-Nadel, in dem WFS-Objekte einmal geladen und gemerkt werden.
+export const UMKREIS_KM = 5;
+export const UMKREIS_HOECHSTENS = 50000;
 
 export function getFeatureUrl(e, grenzen, format, start = 0) {
   return mitParametern(e.url, {

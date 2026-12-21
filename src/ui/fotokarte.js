@@ -24,7 +24,6 @@ import { osmEbene } from './karte.js';
 import { dbHolen } from '../core/zustand.js';
 import { druckbildAnmelden, druckbildPlanen } from './kartenbild.js';
 import { fachebenenAnwenden } from './fachebenen.js';
-import { ebenenListe } from '../domain/fachebenen.js';
 
 const GRUPPEN_ABSTAND_M = 50;   // Übersicht: ab hier neues Rechteck
 const MIN_KASTEN_M = 45;        // Übersicht: Mindest-Kantenlänge
@@ -185,7 +184,7 @@ function uebersichtAktualisieren(tab) {
 
 // ---------- 2. Karte über jedem Foto-Block ----------
 
-function blockKarteAktualisieren(block, flaechen, ebenen, nummerVon) {
+function blockKarteAktualisieren(block, flaechen, projekt, nummerVon) {
   const huelle = block.querySelector('.abb-karte');
   if (!huelle) return;
 
@@ -213,7 +212,7 @@ function blockKarteAktualisieren(block, flaechen, ebenen, nummerVon) {
   e.gruppe.clearLayers();
   flaechenZeichnen(e.gruppe, flaechen);
   // Fachdaten-Ebenen (WMS/WFS) des Projekts – nur hier, nicht im Übersichtsplan.
-  fachebenenAnwenden(e.karte, ebenen);
+  fachebenenAnwenden(e.karte, projekt);
 
   const punkte = [];
   gruppieren(fotos, GLEICHER_ORT_M).forEach((g) => {
@@ -249,8 +248,8 @@ export function karteAktualisieren(tab) {
   tab.querySelectorAll('.fotoContainer .abb-bilder img').forEach((img, i) => nummerVon.set(img, i + 1));
 
   const flaechen = projektFlaechen(tab);
-  const ebenen = ebenenListe(projektVon(tab));
+  const projekt = projektVon(tab);
   tab.querySelectorAll('.fotoContainer .abb').forEach((block) => {
-    blockKarteAktualisieren(block, flaechen, ebenen, nummerVon);
+    blockKarteAktualisieren(block, flaechen, projekt, nummerVon);
   });
 }
