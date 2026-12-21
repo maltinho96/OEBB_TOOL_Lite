@@ -5,8 +5,8 @@
 // erst ab ihrer Zoomstufe (minZoom), damit die Dienste nicht riesige
 // Ausschnitte laden müssen.
 //  - WMS: fertige Bildkacheln vom Dienst (L.tileLayer.wms).
-//  - WFS: Objekte als GeoJSON – im Umkreis der Projekt-Nadel einmal geladen
-//    und gemerkt, außerhalb davon für den sichtbaren Ausschnitt.
+//  - WFS: Objekte als GeoJSON nur für den sichtbaren Ausschnitt (+ Rand);
+//    geladene Ausschnitte werden gemerkt und wiederverwendet.
 //
 // Druck: Damit ui/kartenbild.js die WMS-Bilder ins Druckbild zeichnen darf,
 // werden sie zuerst mit CORS-Freigabe angefragt. Erlaubt der Dienst das
@@ -14,7 +14,7 @@
 
 import L from 'leaflet';
 import {
-  getFeatureUrl, GEOJSON_FORMATE, achsenPruefen, projektEbenen, WFS_SEITE, WFS_HOECHSTENS, UMKREIS_KM, UMKREIS_HOECHSTENS,
+  getFeatureUrl, GEOJSON_FORMATE, achsenPruefen, projektEbenen, WFS_SEITE, WFS_HOECHSTENS, 
 } from '../domain/fachebenen.js';
 import { druckbildPlanen } from './kartenbild.js';
 import { esc } from '../core/util.js';
@@ -76,14 +76,40 @@ function wmsEbene(karte, e) {
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Höchstens 2 Anfragen gleichzeitig je Dienst – manche Dienste (z. B. der
+// Berliner Baumbestand) verlieren sonst Anfragen.
+const GLEICHZEITIG = 2;
+const warteschlangen = new Map(); // Host -> { laufend, wartend: [] }
+async function inReihe(url, fn) {
+  const host = new URL(url).host;
+  let w = warteschlangen.get(host);
+  if (!w) { w = { laufend: 0, wartend: [] }; warteschlangen.set(host, w); }
+  if (w.laufend >= GLEICHZEITIG) await new Promise((r) => w.wartend.push(r));
+  w.laufend++;
+  try {
+    return await fn();
+  } finally {
+    w.laufend--;
+    const naechster = w.wartend.shift();
+    if (naechster) naechster();
+  }
+}
+
+const abgebrochen = () => { const f = new Error('abgebrochen'); f.abgebrochen = true; return f; };
+
 // Eine Seite als JSON holen. Netzfehler (Dienst überlastet, Verbindung weg)
-// zweimal wiederholen – manche Dienste verlieren unter Last Anfragen.
-async function jsonHolen(url) {
+// zweimal wiederholen. signal: Abbruch, wenn die Karte inzwischen woanders ist.
+async function jsonHolen(url, signal) {
   for (let versuch = 0; ; versuch++) {
+    if (signal && signal.aborted) throw abgebrochen();
     let antwort;
     try {
-      antwort = await fetch(url);
-    } catch {
+      antwort = await inReihe(url, () => {
+        if (signal && signal.aborted) throw abgebrochen();
+        return fetch(url, { signal });
+      });
+    } catch (err) {
+      if (err.abgebrochen || (signal && signal.aborted)) throw abgebrochen();
       if (versuch < 2) { await pause(1500 * (versuch + 1)); continue; }
       const f = new Error('netz');
       f.netz = true;
@@ -106,7 +132,7 @@ function fehlerText(err) {
 
 // Alle Objekte in einem Rechteck (WGS84) seitenweise holen, höchstens
 // `hoechstens`. Ergebnis: FeatureCollection, .voll = Obergrenze erreicht.
-async function objekteHolen(e, grenzen, hoechstens, fortschritt) {
+async function objekteHolen(e, grenzen, hoechstens, signal) {
   const formate = wfsFormat.has(e.url) ? [wfsFormat.get(e.url)] : GEOJSON_FORMATE;
   let letzterFehler = null;
   for (const format of formate) {
@@ -115,7 +141,7 @@ async function objekteHolen(e, grenzen, hoechstens, fortschritt) {
       let start = 0;
       let ersteId = null;
       for (;;) {
-        const daten = await jsonHolen(getFeatureUrl(e, grenzen, format, start));
+        const daten = await jsonHolen(getFeatureUrl(e, grenzen, format, start), signal);
         if (!daten || !Array.isArray(daten.features)) throw new Error('kein GeoJSON');
         wfsFormat.set(e.url, format);
         const n = daten.features.length;
@@ -125,45 +151,38 @@ async function objekteHolen(e, grenzen, hoechstens, fortschritt) {
         if (start === 0) ersteId = id;
         features.push(...achsenPruefen(daten).features);
         start += n;
-        if (fortschritt) fortschritt(start);
         if (n < WFS_SEITE || start >= hoechstens) break;
       }
       return { type: 'FeatureCollection', features, voll: start >= hoechstens };
     } catch (err) {
       letzterFehler = err;
-      if (err.netz) break; // andere Formate helfen bei Netzfehlern nicht
+      if (err.netz || err.abgebrochen) break; // andere Formate helfen da nicht
     }
   }
   throw letzterFehler;
 }
 
-// ---------- WFS: Umkreis um die Projekt-Nadel, einmal laden und merken ----------
-// Statt bei jedem Verschieben/Zoomen (und für jede Fotokarte) neu zu fragen,
-// werden die Objekte im Umkreis der Nadel einmal geholt – schon im
-// Hintergrund, bevor man heranzoomt – und von allen Karten gemeinsam genutzt.
-const umkreise = new Map();   // Dienst|Ebene|Mitte -> { grenzen, promise }
+// ---------- WFS: geladene Ausschnitte merken ----------
+// Die Fotokarten zeigen immer denselben Ausschnitt, die Projektkarte meist
+// ähnliche – schon geladene Bereiche werden deshalb wiederverwendet (auch
+// von anderen Karten, z. B. beim Druck). Geladen wird etwas mehr als sichtbar,
+// damit kleines Verschieben keine neue Anfrage braucht.
+const gemerkt = new Map();  // Dienst|Ebene -> [{ grenzen, daten }] (neueste zuerst)
+const MERKEN_HOECHSTENS = 40;
 
-function umkreisGrenzen(m) {
-  const dLat = UMKREIS_KM / 111.32;
-  const dLng = UMKREIS_KM / (111.32 * Math.cos((m.lat * Math.PI) / 180));
-  return { sued: m.lat - dLat, nord: m.lat + dLat, west: m.lng - dLng, ost: m.lng + dLng };
+function ausSpeicher(e, b) {
+  const liste = gemerkt.get(e.url + '|' + e.layer) || [];
+  const t = liste.find((x) => x.grenzen.contains(b));
+  return t ? t.daten : null;
 }
 
-function umkreisHolen(e, mitte) {
-  const schluessel = e.url + '|' + e.layer + '|' + mitte.lat.toFixed(5) + ',' + mitte.lng.toFixed(5);
-  let u = umkreise.get(schluessel);
-  if (u) return u;
-  const g = umkreisGrenzen(mitte);
-  u = { grenzen: L.latLngBounds([g.sued, g.west], [g.nord, g.ost]) };
-  melden(e.id, '⏳ Lädt Objekte im Umkreis von ' + UMKREIS_KM + ' km um die Nadel …');
-  u.promise = objekteHolen(e, g, UMKREIS_HOECHSTENS, (n) =>
-    melden(e.id, '⏳ Lädt Objekte im Umkreis von ' + UMKREIS_KM + ' km um die Nadel … (' + n.toLocaleString('de-DE') + ')'));
-  u.promise.then(
-    (d) => melden(e.id, d.voll ? 'Sehr viele Objekte – im Umkreis wurden nur ' + UMKREIS_HOECHSTENS.toLocaleString('de-DE') + ' geladen.' : ''),
-    (err) => { umkreise.delete(schluessel); melden(e.id, fehlerText(err)); }, // beim nächsten Mal neu versuchen
-  );
-  umkreise.set(schluessel, u);
-  return u;
+function merken(e, grenzen, daten) {
+  if (daten.voll) return; // abgeschnitten – taugt nicht für kleinere Ausschnitte
+  const k = e.url + '|' + e.layer;
+  const liste = gemerkt.get(k) || [];
+  liste.unshift({ grenzen, daten });
+  liste.length = Math.min(liste.length, MERKEN_HOECHSTENS);
+  gemerkt.set(k, liste);
 }
 
 // Nur die Objekte im (etwas vergrößerten) Ausschnitt zeigen – das hält auch
@@ -180,8 +199,7 @@ function imAusschnitt(daten, b) {
   };
 }
 
-// mitte: Nadel (bzw. Mitte der Flächen) des Projekts oder null.
-function wfsEbene(karte, e, farbe, mitte) {
+function wfsEbene(karte, e, farbe) {
   // Canvas statt SVG: zeichnet auch tausende Objekte (z. B. Baumkataster)
   // flüssig. ui/kartenbild.js übernimmt das Canvas ins Druckbild.
   const renderer = L.canvas({ padding: 0.2 });
@@ -238,31 +256,43 @@ function wfsEbene(karte, e, farbe, mitte) {
 
   let anfrage = 0;
   let timer = null;
+  let laufend = null; // AbortController der laufenden Anfrage
 
   async function laden() {
     if (!karte._loaded) return;
     const nr = ++anfrage;
-    const umkreis = mitte ? umkreisHolen(e, mitte) : null; // startet das Laden schon vor dem Heranzoomen
-    if (karte.getZoom() < e.minZoom) { gruppe.clearLayers(); beschriftung.clearLayers(); return; }
-    const b = karte.getBounds();
-    let daten;
-    try {
-      if (umkreis && umkreis.grenzen.contains(b)) {
-        daten = imAusschnitt(await umkreis.promise, b.pad(0.5));
-      } else {
-        // Außerhalb des Umkreises (oder Projekt ohne Nadel): nur den Ausschnitt holen.
-        const g = { sued: b.getSouth(), west: b.getWest(), nord: b.getNorth(), ost: b.getEast() };
-        daten = await objekteHolen(e, g, WFS_HOECHSTENS);
-        if (nr === anfrage) {
-          melden(e.id, daten.voll ? 'Sehr viele Objekte – im Ausschnitt werden höchstens ' +
-            WFS_HOECHSTENS.toLocaleString('de-DE') + ' gezeigt. Weiter hineinzoomen.' : '');
-        }
-      }
-    } catch (err) {
-      if (nr === anfrage && !umkreis) melden(e.id, fehlerText(err)); // Umkreis meldet selbst
+    if (laufend) laufend.abort(); // Karte ist woanders – alte Anfrage verwerfen
+    laufend = null;
+    if (karte.getZoom() < e.minZoom) {
+      gruppe.clearLayers(); beschriftung.clearLayers();
+      if (ebenenMeldung(e.id).startsWith('⏳')) melden(e.id, '');
       return;
     }
-    if (nr !== anfrage) return; // inzwischen neuer Ausschnitt
+    const b = karte.getBounds();
+    let daten = ausSpeicher(e, b);
+    if (daten) {
+      daten = imAusschnitt(daten, b.pad(0.5));
+    } else {
+      // Bisherige Objekte bleiben stehen, bis die neuen da sind.
+      const weit = b.pad(0.25);
+      const g = { sued: weit.getSouth(), west: weit.getWest(), nord: weit.getNorth(), ost: weit.getEast() };
+      melden(e.id, '⏳ Lädt Objekte im Kartenausschnitt …');
+      const ctrl = new AbortController();
+      laufend = ctrl;
+      try {
+        daten = await objekteHolen(e, g, WFS_HOECHSTENS, ctrl.signal);
+      } catch (err) {
+        if (err.abgebrochen || nr !== anfrage) return;
+        melden(e.id, fehlerText(err));
+        return;
+      } finally {
+        if (laufend === ctrl) laufend = null;
+      }
+      if (nr !== anfrage) return; // inzwischen neuer Ausschnitt
+      merken(e, weit, daten);
+      melden(e.id, daten.voll ? 'Sehr viele Objekte – im Ausschnitt werden höchstens ' +
+        WFS_HOECHSTENS.toLocaleString('de-DE') + ' gezeigt. Weiter hineinzoomen.' : '');
+    }
     zeigen(daten);
     const hinweis = nummernZeigen();
     if (hinweis) melden(e.id, hinweis);
@@ -274,14 +304,15 @@ function wfsEbene(karte, e, farbe, mitte) {
   ebene.on('remove', () => {
     karte.off('moveend', planen); clearTimeout(timer);
     anfrage++; // laufende Anfrage verwerfen
+    if (laufend) { laufend.abort(); laufend = null; }
     // Der Canvas-Renderer bleibt sonst als leere Fläche auf der Karte liegen.
     if (karte.hasLayer(renderer)) karte.removeLayer(renderer);
   });
   return ebene;
 }
 
-// Nadel bzw. Mitte der Flächen eines Projekts (für den Umkreis der
-// WFS-Ebenen und „zum Projekt zoomen“). null, wenn nichts davon da ist.
+// Nadel bzw. Mitte der Flächen eines Projekts (für „zum Projekt zoomen“).
+// null, wenn nichts davon da ist.
 export function projektOrt(p) {
   if (!p) return null;
   const punkte = [];
@@ -296,26 +327,23 @@ export function projektOrt(p) {
 }
 
 // Ebenen eines Projekts auf die Karte setzen; nur eingeschaltete.
-// p = Projekt (Standard- und eigene Ebenen, Nadel für den Umkreis der WFS-Ebenen).
+// p = Projekt (Standard- und eigene Ebenen).
 export function fachebenenAnwenden(karte, p) {
   const ebenen = projektEbenen(p, dbHolen());
-  const ort = projektOrt(p);
-  const mitte = ort ? ort.mitte : null;
   let z = zustand.get(karte);
   if (!z) {
     z = { gruppe: L.layerGroup().addTo(karte) };
     zustand.set(karte, z);
   }
   // Unverändert? Dann nichts neu laden (sonst flackert es bei jedem Foto).
-  const schluessel = JSON.stringify(ebenen.filter((e) => e.an)) + '|' + [...ohneCors].join(',') +
-    '|' + (mitte ? mitte.lat + ',' + mitte.lng : '');
+  const schluessel = JSON.stringify(ebenen.filter((e) => e.an)) + '|' + [...ohneCors].join(',');
   if (z.schluessel === schluessel) return;
   z.schluessel = schluessel;
   z.gruppe.clearLayers();
   z.p = p;
   ebenen.forEach((e, i) => {
     if (!e.an || !e.url || !e.layer) return;
-    const layer = e.typ === 'wfs' ? wfsEbene(karte, e, ebenenFarbe(i, e), mitte) : wmsEbene(karte, e);
+    const layer = e.typ === 'wfs' ? wfsEbene(karte, e, ebenenFarbe(i, e)) : wmsEbene(karte, e);
     layer.addTo(z.gruppe);
   });
 }

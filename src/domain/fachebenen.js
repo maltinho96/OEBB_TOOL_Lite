@@ -90,9 +90,6 @@ export function ebenenAusCapabilities(xmlText, typ, parser) {
 // EPSG:4326 im WFS 2.0 ist Breite,Länge – deshalb die URN-Schreibweise.
 export const WFS_SEITE = 5000;     // Objekte pro Anfrage
 export const WFS_HOECHSTENS = 25000; // mehr wird im Ausschnitt nicht geladen
-// Umkreis um die Projekt-Nadel, in dem WFS-Objekte einmal geladen und gemerkt werden.
-export const UMKREIS_KM = 5;
-export const UMKREIS_HOECHSTENS = 50000;
 
 export function getFeatureUrl(e, grenzen, format, start = 0) {
   return mitParametern(e.url, {

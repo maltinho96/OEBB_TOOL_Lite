@@ -29,7 +29,7 @@ export const EBENEN_HTML = `
 hinspringen. Im Reiter „Projekte“ beim Projekt auf ✎ klicken und eine Nadel setzen (oder selbst hineinzoomen).</p>
 <p class="eb-info">Links aus Geoportalen (z. B. Schutzgebiete, Biotope, Gewässer) einfügen. Eine Ebene erscheint erst ab
 ihrer Zoomstufe – auch in den Karten über den Fotos der Protokolle dieses Projekts (nicht im Übersichtsplan).
-WFS-Objekte (z. B. Bäume) im Umkreis von 5 km um die Projekt-Nadel werden einmal geladen und dann gemerkt.</p>
+WFS-Objekte (z. B. Bäume) werden nur für den sichtbaren Ausschnitt geladen und gemerkt.</p>
 <div id="ebListe"></div>
 <div class="eb-neu kein-druck">
   <input type="url" id="ebLink" placeholder="WMS- oder WFS-Link einfügen, z. B. den GetCapabilities-Link aus dem Geoportal">
