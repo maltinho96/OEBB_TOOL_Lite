@@ -12,6 +12,8 @@
 // Hindernisse sind die schon gesetzten Schilder und alle Punkte.
 
 const ZELLE = 48; // Rastergröße für die schnelle Überlappungs-Suche (px)
+const PUNKT_RAND = 7;  // px – Schutzzone um jeden Punkt (Kreis r=4 + ~3 px Luft)
+const SCHILD_LUFT = 2; // px – mindestens so viel Platz zwischen zwei Schildern
 
 function ueberlappt(a, b) {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -30,10 +32,11 @@ function raster() {
   return {
     rein(r) { zellenVon(r, (k) => { if (!zellen.has(k)) zellen.set(k, []); zellen.get(k).push(r); }); },
     frei(r, ausser) {
+      const g = { x: r.x - SCHILD_LUFT, y: r.y - SCHILD_LUFT, w: r.w + 2 * SCHILD_LUFT, h: r.h + 2 * SCHILD_LUFT };
       let ok = true;
-      zellenVon(r, (k) => {
+      zellenVon(g, (k) => {
         if (!ok) return;
-        for (const o of zellen.get(k) || []) if (o !== ausser && ueberlappt(r, o)) { ok = false; return; }
+        for (const o of zellen.get(k) || []) if (o !== ausser && ueberlappt(g, o)) { ok = false; return; }
       });
       return ok;
     },
@@ -194,8 +197,8 @@ export function nummernText(liste) {
 // des Schilds, linie = [x1, y1, x2, y2] oder null.
 export function beschriftungPlatzieren(punkte, groesse, breiteVon, hoehe = 14) {
   const r = raster();
-  // Alle Punkte sind Hindernisse (Kreis ~ 8 px).
-  const punktBox = punkte.map((p) => ({ x: p.x - 4, y: p.y - 4, w: 8, h: 8 }));
+  // Alle Punkte sind Hindernisse – mit Schutzrand, damit Schilder Luft lassen.
+  const punktBox = punkte.map((p) => ({ x: p.x - PUNKT_RAND, y: p.y - PUNKT_RAND, w: 2 * PUNKT_RAND, h: 2 * PUNKT_RAND }));
   punktBox.forEach((b) => r.rein(b));
   const imBild = (b) => b.x >= 0 && b.y >= 0 && b.x + b.w <= groesse.w && b.y + b.h <= groesse.h;
 
@@ -219,9 +222,10 @@ export function beschriftungPlatzieren(punkte, groesse, breiteVon, hoehe = 14) {
     const h = hoehe;
     const eigen = punktBox[i];
     // Stufe 1: direkt daneben
+    const d = PUNKT_RAND + SCHILD_LUFT;
     const nah = [
-      [6, -h / 2], [-6 - w, -h / 2], [-w / 2, -h - 6], [-w / 2, 6],
-      [5, -h - 3], [5, 3], [-5 - w, -h - 3], [-5 - w, 3],
+      [d, -h / 2], [-d - w, -h / 2], [-w / 2, -h - d], [-w / 2, d],
+      [d - 2, -h - d + 2], [d - 2, d - 2], [-d + 2 - w, -h - d + 2], [-d + 2 - w, d - 2],
     ].map(([dx, dy]) => ({ x: p.x + dx, y: p.y + dy, w, h, linie: null }));
     // Stufe 2: abgerückt mit Führungslinie – nur QUER zur Baumreihe (beide
     // Seiten), damit ordentliche Schilderreihen statt kreuzender Linien
