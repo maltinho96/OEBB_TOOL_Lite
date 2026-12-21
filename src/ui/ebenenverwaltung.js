@@ -38,7 +38,8 @@ WFS-Objekte (z. B. Bäume) im Umkreis von 5 km um die Projekt-Nadel werden einma
 <div id="ebEntwurf"></div>
 <details class="kein-druck eb-std"><summary>⚙ Standard-Ebenen verwalten (für alle Projekte)</summary>
   <p class="eb-info">Standard-Ebenen stehen in jedem Projekt in der Tabelle und lassen sich dort nur an- und ausschalten.
-  Neue Standard-Ebene: beim Hinzufügen „als Standard-Ebene“ ankreuzen oder bei einer Ebene des Projekts auf ⭐ klicken.</p>
+  Ob eine Ebene Standard ist, stellst du oben in der Tabelle mit dem Haken „Standard“ ein (Haken weg = wieder nur Ebene
+  des gewählten Projekts). Hier: Farbe, Nummern, Zoomstufe für alle Projekte; ✕ löscht sie aus allen Projekten.</p>
   <div id="ebStdListe"></div>
 </details>`;
 
@@ -60,8 +61,11 @@ function zeileHtml(e, i, art) {
   const zoom = fest ? Number(e.minZoom)
     : '<input type="number" min="5" max="19" value="' + Number(e.minZoom) + '" data-eb-zoom="' + id + '"' + std + ' style="width:56px">';
   const knoepfe = art === 'standard' ? ''
-    : (art === 'eigen' ? '<button class="vt-weg" data-aktion="eb-standard" data-id="' + id + '" title="Als Standard-Ebene für alle Projekte übernehmen">⭐</button>' : '') +
-      '<button class="vt-weg" data-aktion="eb-weg" data-id="' + id + '"' + std + ' title="Ebene entfernen">✕</button>';
+    : '<button class="vt-weg" data-aktion="eb-weg" data-id="' + id + '"' + std + ' title="Ebene entfernen">✕</button>';
+  // Haken „Standard“: an = für alle Projekte, aus = nur dieses Projekt.
+  const standardHaken = art === 'verwalten' ? ''
+    : '<td class="mitte"><input type="checkbox" data-eb-standard="' + id + '"' + (fest ? ' checked' : '') +
+      ' title="Standard-Ebene: steht in allen Projekten in der Tabelle"></td>';
   return '<tr' + (fest ? ' class="eb-standard"' : '') + '>' +
     (art === 'verwalten' ? '' : '<td class="mitte"><input type="checkbox" data-eb-an="' + id + '"' + std + (e.an ? ' checked' : '') + '></td>') +
     '<td class="mitte">' + farbe + '</td>' +
@@ -72,10 +76,12 @@ function zeileHtml(e, i, art) {
     '<td>' + e.typ.toUpperCase() + '</td>' +
     '<td>' + nummer + '</td>' +
     '<td>' + zoom + '</td>' +
+    standardHaken +
     '<td class="kein-druck mitte" style="white-space:nowrap">' + knoepfe + '</td></tr>';
 }
 
-const KOPF = '<th>Farbe</th><th>Ebene</th><th>Typ</th><th>Nummern aus</th><th>ab Zoom</th><th class="kein-druck"></th></tr>';
+const KOPF = '<th>Farbe</th><th>Ebene</th><th>Typ</th><th>Nummern aus</th><th>ab Zoom</th>';
+const ENDE = '<th class="kein-druck"></th></tr>';
 
 function listeZeigen() {
   standardListeZeigen();
@@ -90,6 +96,7 @@ function listeZeigen() {
   const ebenen = projektEbenen(p, dbHolen());
   if (!ebenen.length) { ziel.innerHTML = '<p style="color:#777">Für dieses Projekt sind noch keine Ebenen hinterlegt.</p>'; return; }
   ziel.innerHTML = '<table class="uebersicht eb-tabelle"><tr><th>an</th>' + KOPF +
+    '<th title="Standard-Ebene für alle Projekte">Standard</th>' + ENDE +
     ebenen.map((e, i) => zeileHtml(e, i, e.standard ? 'standard' : 'eigen')).join('') + '</table>';
   zoomHinweise();
 }
@@ -99,7 +106,7 @@ function standardListeZeigen() {
   if (!ziel) return;
   const liste = standardEbenen(dbHolen());
   ziel.innerHTML = liste.length
-    ? '<table class="uebersicht eb-tabelle"><tr>' + KOPF + liste.map((e, i) => zeileHtml(e, i, 'verwalten')).join('') + '</table>'
+    ? '<table class="uebersicht eb-tabelle"><tr>' + KOPF + ENDE + liste.map((e, i) => zeileHtml(e, i, 'verwalten')).join('') + '</table>'
     : '<p style="color:#777">Noch keine Standard-Ebenen.</p>';
 }
 
@@ -193,12 +200,12 @@ function standardAnSetzen(id, an) {
   });
 }
 
-// Eigene Ebene des Projekts zur Standard-Ebene machen (bleibt hier eingeschaltet).
+// Haken „Standard“ gesetzt: eigene Ebene des Projekts zur Standard-Ebene machen (bleibt hier eingeschaltet).
 function zumStandard(id) {
   const pid = projektAktiv();
   const e = ebenenListe(projekt()).find((x) => x.id === id);
   if (!pid || !e || !confirm('„' + e.name + '“ als Standard-Ebene für ALLE Projekte übernehmen?\n\n' +
-    'Sie steht dann in jedem Projekt in der Tabelle (zunächst ausgeschaltet) und lässt sich dort an- und ausschalten.')) return;
+    'Sie steht dann in jedem Projekt in der Tabelle (zunächst ausgeschaltet) und lässt sich dort an- und ausschalten.')) { listeZeigen(); return; }
   standardSpeichern((liste, db) => {
     const p = db.projekte[pid];
     if (!p || !Array.isArray(p.ebenen)) return;
@@ -209,6 +216,27 @@ function zumStandard(id) {
     p.standardAn[id] = !!ebene.an;
     delete ebene.an;
     liste.push(ebene);
+  });
+}
+
+// Haken „Standard“ weg: Standard-Ebene wieder zur eigenen Ebene des gewählten Projekts
+// machen (an/aus wie bisher dort); aus den anderen Projekten verschwindet sie.
+function standardZurueck(id) {
+  const pid = projektAktiv();
+  const e = standardEbenen(dbHolen()).find((x) => x.id === id);
+  if (!e || !pid) return;
+  const name = projekt() ? projekt().name : '';
+  if (!confirm('„' + e.name + '“ ist dann keine Standard-Ebene mehr, sondern nur noch eine Ebene von „' + name + '“.\n' +
+    'In den anderen Projekten verschwindet sie aus der Tabelle.')) { listeZeigen(); return; }
+  standardSpeichern((liste, db) => {
+    const i = liste.findIndex((x) => x.id === id);
+    const p = db.projekte[pid];
+    if (i < 0 || !p) return;
+    const [ebene] = liste.splice(i, 1);
+    ebene.an = !!(p.standardAn && p.standardAn[id]);
+    p.ebenen = Array.isArray(p.ebenen) ? p.ebenen : [];
+    p.ebenen.push(ebene);
+    Object.values(db.projekte).forEach((q) => { if (q && q.standardAn) delete q.standardAn[id]; });
   });
 }
 
@@ -332,6 +360,7 @@ export function ebenenverwaltungInit(section, leafletKarte) {
       if (a && name) name.value = a.titel || a.name;
     }
     const std = 'std' in t.dataset; // Standard-Ebene (für alle Projekte)
+    if (t.dataset.ebStandard) { if (t.checked) zumStandard(t.dataset.ebStandard); else standardZurueck(t.dataset.ebStandard); }
     if (t.dataset.ebAn) {
       const id = t.dataset.ebAn; const an = t.checked;
       if (std) standardAnSetzen(id, an); else ebeneAendern(id, false, (x) => { x.an = an; });
@@ -356,7 +385,6 @@ export function ebenenverwaltungInit(section, leafletKarte) {
     if (b.dataset.aktion === 'eb-hinein') zumProjekt();
     if (b.dataset.aktion === 'eb-uebernehmen') uebernehmen();
     if (b.dataset.aktion === 'eb-abbrechen') { entwurf = null; entwurfZeigen(); }
-    if (b.dataset.aktion === 'eb-standard') zumStandard(b.dataset.id);
     if (b.dataset.aktion === 'eb-weg') {
       const id = b.dataset.id;
       if ('std' in b.dataset) standardEntfernen(id);
