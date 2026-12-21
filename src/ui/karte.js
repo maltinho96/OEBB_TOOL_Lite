@@ -13,7 +13,7 @@ import { grundordnerHolen } from '../core/storage/index.js';
 import { dbLesen } from '../core/db.js';
 import { dbSetzen, dbHolen } from '../core/zustand.js';
 import { logo } from '../schema/felder.js';
-import { EBENEN_HTML, ebenenverwaltungInit, ebenenProjekteFuellen } from './ebenenverwaltung.js';
+import { EBENEN_HTML, ebenenverwaltungInit, ebenenProjektZeigen } from './ebenenverwaltung.js';
 
 // ---------- gemeinsame Leaflet-Helfer ----------
 
@@ -45,7 +45,10 @@ function karteTabHtml() {
   return `
 ${logo()}
 <h1>Projektkarte</h1>
-<p class="kein-druck"><span id="karteStatus" style="color:#555;"></span></p>
+<p class="kein-druck" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+  <span id="karteStatus" style="color:#555;"></span>
+  <button class="ordner-knopf" data-aktion="karte-alle" title="Ausschnitt mit allen Projekten">🌍 Alle Projekte zeigen</button>
+</p>
 <div class="karte" id="projektKarte" style="height:520px"></div>
 <p style="font-size:11.5px; color:#777;">Nadeln setzt du beim Anlegen oder Bearbeiten (✎) eines Projekts im Reiter „Projekte“.
 Klick auf eine Nadel zeigt Projektdetails.</p>
@@ -110,12 +113,13 @@ async function karteTabAnzeigen(interaktiv) {
   dbSetzen(db);
   if (status) status.textContent = Object.keys(db.projekte).length + ' Projekte geladen.';
   projektKarteZeigen();
-  ebenenProjekteFuellen();
+  ebenenProjektZeigen();
 }
 
 // Reiter in den Mount-Punkt einhängen. Einmalig von main.js aufgerufen.
 export function karteTabInit(mount) {
-  reiterAnlegen(mount, 'tab-karte', karteTabHtml());
+  const section = reiterAnlegen(mount, 'tab-karte', karteTabHtml());
+  section.querySelector('[data-aktion="karte-alle"]').addEventListener('click', projektKarteZeigen);
 }
 
 // Wird beim Wechsel auf den Karten-Reiter aufgerufen (siehe ui/tabs.js

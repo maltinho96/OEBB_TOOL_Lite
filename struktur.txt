@@ -49,7 +49,7 @@ oebb-app/   (Stand: Oktober 2026)
     │   ├── tabs.js, formular.js, werkzeuge.js
     │   ├── dashboard.js         # Reiter Übersicht + Projekte
     │   ├── projektformular.js, projektlisten.js, shapefiles.js, team.js
-    │   ├── projektwahl.js       # Projekt-/Aktenzeichen-Auswahl im Protokoll
+    │   ├── projektwahl.js       # Projektauswahl oben in der Leiste (für alle Reiter) + Aktenzeichen-Auswahl im Protokoll
     │   ├── firma.js             # firmen.txt, Logos, Farbe
     │   ├── haftungshinweis.js   # Hinweis am Protokollende aus haftungshinweis.txt
     │   ├── zusatzdatum.js       # zweites Begehungsdatum (Wochenprotokoll)

@@ -92,13 +92,6 @@ input[type=checkbox], input[type=radio]{width:17px; height:17px; accent-color:#1
   border:2px solid #fff; border-radius:11px; box-shadow:0 1px 3px rgba(0,0,0,.5);
   text-align:center; line-height:18px; box-sizing:border-box; white-space:nowrap;
 }
-.projektwahl{
-  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
-  margin:-10px 0 14px; padding:6px 10px; background:#f3f5f8;
-  border:1px solid #d5dbe3; border-radius:6px; font-size:13px;
-}
-.projektwahl select{font:inherit; padding:3px 6px; max-width:420px;}
-.projektwahl-hinweis{font-size:11.5px; color:#777;}
 .einklapp-hinweis{color:#666; font-size:11px; margin-left:8px;}
 .unterkopf{display:flex; align-items:center; justify-content:space-between; gap:12px;}
 .unterkopf .cb{margin-right:0; font-size:12px;}
@@ -218,6 +211,15 @@ input[type=checkbox], input[type=radio]{width:17px; height:17px; accent-color:#1
 .werkzeuge button.gruen{background:#2e7d32;}
 .werkzeuge button.blau{background:#4a90d9;}
 .werkzeuge .trenner{width:1px; height:22px; background:#666; margin:0 4px;}
+.werkzeuge button[hidden]{display:none;}
+/* Projektauswahl oben (ui/projektwahl.js) – gilt für alle Reiter. */
+.kopf-projekt{display:flex; align-items:center; gap:4px; font-size:13px;}
+.kopf-projekt select{
+  font:inherit; font-weight:600; padding:5px 8px; border-radius:5px; max-width:340px;
+  background:#1c1c1c; color:#fff; border:1px solid #666;
+}
+.kopf-projekt select:focus{outline:2px solid var(--firma);}
+.kopf-projekt select:disabled{color:#999;}
 .firmenschalter{margin-left:auto; display:flex; align-items:center; gap:6px; font-size:12px; color:#ddd;}
 .firmenschalter select{
   font:inherit; font-weight:600; padding:5px 8px; border-radius:5px;
@@ -365,7 +367,6 @@ select.az-wahl{display:block; margin-top:3px; font:inherit; font-size:11.5px; pa
 .mail-hinweis.sichtbar{opacity:1; transform:translate(-50%, 0);}
 /* Fachdaten-Ebenen im Kartenreiter */
 .eb-kopf{display:flex; gap:14px; align-items:center; flex-wrap:wrap;}
-.eb-kopf select{font:inherit; padding:3px 6px; min-width:240px;}
 .eb-zoom{font-size:12px; color:#777;}
 .eb-info{font-size:11.5px; color:#777; margin:0 0 6px;}
 .eb-tabelle{max-width:860px;}

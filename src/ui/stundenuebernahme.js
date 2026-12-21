@@ -10,7 +10,7 @@
 import { feldWert, statusText } from '../core/util.js';
 import { grundordnerHolen } from '../core/storage/index.js';
 import { dbAendern } from '../core/db.js';
-import { dbSetzen } from '../core/zustand.js';
+import { dbSetzen, projektAktivSetzen } from '../core/zustand.js';
 import { stVorschlag, abrechnungVon } from '../domain/stunden.js';
 import { dateinameBauen } from '../export/html-export.js';
 import { tabZeigen } from './tabs.js';
@@ -28,7 +28,7 @@ function eintragAusProtokoll(tab) {
 async function inStundenUeberfuehren(tab) {
   const pid = tab.dataset.projektId;
   if (!pid) {
-    alert('Bitte oben im Protokoll zuerst das Projekt wählen – der Eintrag kommt in dessen Stundentabelle.');
+    alert('Bitte oben in der Leiste zuerst das Projekt wählen – der Eintrag kommt in dessen Stundentabelle.');
     return;
   }
   const e = eintragAusProtokoll(tab);
@@ -58,8 +58,7 @@ async function inStundenUeberfuehren(tab) {
   if (!db.projekte[pid]) { alert('Das gewählte Projekt gibt es nicht mehr in der Datenbank.'); return; }
   statusText(neu ? '⏱ In Stunden übernommen: ' + name : 'Eintrag war schon da – Stunden unverändert: ' + name);
   // Zum Stunden-Reiter mit diesem Projekt.
-  const sel = document.getElementById('stProjekt');
-  if (sel) sel.dataset.vorwahl = pid;
+  projektAktivSetzen(pid);
   tabZeigen('tab-stunden');
 }
 

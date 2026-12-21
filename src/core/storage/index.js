@@ -23,6 +23,9 @@ export const dateiSchreiben = (...a) => b().dateiSchreiben(...a);
 export const dateiLoeschen = (...a) => b().dateiLoeschen(...a);
 export const unterordnerHolen = (...a) => b().unterordnerHolen(...a);
 
+// Windows-Programm: PDF direkt in einen gewählten Ordner (statt Druckdialog).
+export const pdfDirektMoeglich = () => istDesktop() && /Windows/.test(navigator.userAgent);
+
 // Nur Desktop: Speichern-Dialog mit vollem Dateizugriff.
 export const speichernUnter = (...a) => tauri.speichernUnter(...a);
 export const dateiOeffnen = (...a) => tauri.dateiOeffnen(...a);

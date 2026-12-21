@@ -11,7 +11,7 @@ import { statusText } from '../core/util.js';
 import { KARTE_START } from '../config/konstanten.js';
 import { grundordnerHolen, waehleProjektordner } from '../core/storage/index.js';
 import { dbAendern } from '../core/db.js';
-import { dbSetzen, dbHolen } from '../core/zustand.js';
+import { dbSetzen, dbHolen, projektAktivSetzen } from '../core/zustand.js';
 import { nadelIcon, osmEbene } from './karte.js';
 import { teamAnzeigen } from './team.js';
 import { listenFuellen, listenLesen } from './projektlisten.js';
@@ -226,6 +226,7 @@ async function projektAnlegen() {
     projektSchreiben(db, neuId, daten, warBearbeitung);
   });
   dbSetzen(db);
+  if (!warBearbeitung) projektAktivSetzen(neuId); // neues Projekt gleich oben wählen
   aufAenderung(db);
 
   formularLeeren();

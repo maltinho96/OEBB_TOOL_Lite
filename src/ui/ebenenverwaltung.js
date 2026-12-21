@@ -1,15 +1,14 @@
 // Kartenreiter: Fachdaten-Ebenen (WMS/WFS) pro Projekt verwalten.
-//   Projekt wählen -> Link einfügen -> Typ/Ebene prüfen (GetCapabilities)
+//   Projekt (oben in der Leiste) -> Link einfügen -> Typ/Ebene prüfen (GetCapabilities)
 //   -> Name und Zoomstufe -> übernehmen. Gespeichert in p.ebenen der
 //   gemeinsamen Datenbank; angezeigt im Kartenreiter und in den Karten über
 //   den Foto-Blöcken der Protokolle (nicht im Übersichtsplan).
 
 import L from 'leaflet';
-import { esc, statusText, projektOptionen } from '../core/util.js';
-import { projektIdsSortiert } from '../domain/projekt.js';
+import { esc, statusText } from '../core/util.js';
 import { grundordnerHolen } from '../core/storage/index.js';
 import { dbAendern } from '../core/db.js';
-import { dbSetzen, dbHolen } from '../core/zustand.js';
+import { dbSetzen, projektAktiv, projektAktivDaten } from '../core/zustand.js';
 import {
   ebenenListe, dienstAusLink, capabilitiesUrl, ebenenAusCapabilities, STANDARD_MINZOOM,
 } from '../domain/fachebenen.js';
@@ -21,7 +20,7 @@ let entwurf = null;    // Ebene, die gerade hinzugefügt wird
 export const EBENEN_HTML = `
 <h2 class="c-grau">Fachdaten-Ebenen (WMS / WFS)</h2>
 <p class="kein-druck eb-kopf">
-  <label>Projekt: <select id="ebProjekt"></select></label>
+  <b id="ebProjektName"></b>
   <span id="ebZoom" class="eb-zoom"></span>
 </p>
 <p class="eb-info">Links aus Geoportalen (z. B. Schutzgebiete, Biotope, Gewässer) einfügen. Eine Ebene erscheint erst ab
@@ -33,17 +32,15 @@ ihrer Zoomstufe – auch in den Karten über den Fotos der Protokolle dieses Pro
 </div>
 <div id="ebEntwurf"></div>`;
 
-function projekt() {
-  const sel = document.getElementById('ebProjekt');
-  const db = dbHolen();
-  return sel && sel.value && db && db.projekte ? db.projekte[sel.value] : null;
-}
+const projekt = projektAktivDaten;
 
 function listeZeigen() {
   const ziel = document.getElementById('ebListe');
   if (!ziel) return;
   const p = projekt();
-  if (!p) { ziel.innerHTML = '<p style="color:#777">Zuerst oben ein Projekt wählen.</p>'; return; }
+  const kopf = document.getElementById('ebProjektName');
+  if (kopf) kopf.textContent = p ? 'Projekt: ' + (p.name || '') : '';
+  if (!p) { ziel.innerHTML = '<p style="color:#777">Zuerst oben in der Leiste ein Projekt wählen.</p>'; return; }
   const ebenen = ebenenListe(p);
   if (!ebenen.length) { ziel.innerHTML = '<p style="color:#777">Für dieses Projekt sind noch keine Ebenen hinterlegt.</p>'; return; }
   ziel.innerHTML = '<table class="uebersicht eb-tabelle"><tr><th>an</th><th>Farbe</th><th>Ebene</th><th>Typ</th><th>Nummern aus</th><th>ab Zoom</th><th class="kein-druck"></th></tr>' +
@@ -91,8 +88,7 @@ function zumProjekt() {
 }
 
 async function speichern(aenderung) {
-  const sel = document.getElementById('ebProjekt');
-  const pid = sel && sel.value;
+  const pid = projektAktiv();
   if (!pid) return;
   const ordner = await grundordnerHolen(true);
   if (!ordner) { statusText('Bitte zuerst den Grundordner festlegen.'); return; }
@@ -177,16 +173,12 @@ async function uebernehmen() {
 
 // ---------- Anbindung an den Kartenreiter ----------
 
-export function ebenenProjekteFuellen() {
-  const sel = document.getElementById('ebProjekt');
-  const db = dbHolen();
-  if (!sel || !db) return;
-  const vorher = sel.value;
-  sel.innerHTML = '<option value="">– Projekt wählen –</option>' + projektOptionen(db, projektIdsSortiert(db));
-  if (vorher && db.projekte[vorher]) sel.value = vorher;
+// Nach dem Laden der Datenbank (Reiter geöffnet, Aktualisieren) und beim
+// Projektwechsel oben: Liste, Ebenen und Ausschnitt zum gewählten Projekt.
+export function ebenenProjektZeigen() {
   listeZeigen();
   anwenden();
-  if (sel.value) zumProjekt();
+  zumProjekt();
 }
 
 export function ebenenverwaltungInit(section, leafletKarte) {
@@ -200,7 +192,6 @@ export function ebenenverwaltungInit(section, leafletKarte) {
 
   section.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.id === 'ebProjekt') { listeZeigen(); anwenden(); zumProjekt(); }
     if (t.id === 'ebTyp' && entwurf) { entwurf.typ = t.value; entwurf.layer = ''; entwurf.name = ''; capabilitiesLaden(); }
     if (t.id === 'ebEbene' && entwurf && entwurf.auswahl) {
       const a = entwurf.auswahl.find((x) => x.name === t.value);
@@ -236,4 +227,6 @@ export function ebenenverwaltungInit(section, leafletKarte) {
     if (e.target.id === 'ebLink' && e.key === 'Enter') { e.preventDefault(); pruefen(); }
   });
   document.addEventListener('fachebenen-meldung', listeZeigen);
+  // Unsichtbare Karte nicht verschieben – beim Öffnen des Reiters kommt das ohnehin.
+  document.addEventListener('projekt-gewechselt', () => { if (section.classList.contains('aktiv')) ebenenProjektZeigen(); });
 }

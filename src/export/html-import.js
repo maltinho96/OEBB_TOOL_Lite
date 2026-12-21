@@ -14,9 +14,9 @@
 
 import { metaAusText } from '../core/meta.js';
 import { tabZeigen } from '../ui/tabs.js';
+import { protokollProjektGeladen } from '../ui/projektwahl.js';
 import { einklappenAktualisieren } from '../ui/einklappen.js';
 import { fotosUebernehmen, unterschriftenUebernehmen, textMitUmbruechen } from '../ui/fotos.js';
-import { karteAktualisieren } from '../ui/fotokarte.js';
 import { zusatzdatumAktualisieren } from '../ui/zusatzdatum.js';
 import { aktiverTab } from '../core/util.js';
 import { istDesktop, dateiOeffnen } from '../core/storage/index.js';
@@ -96,8 +96,9 @@ function felderUebernehmen(quelle, ziel) {
   });
 
   // Selects
-  // (ohne die Bildschirm-Auswahlen für Projekt und Aktenzeichen – die
-  // gibt es nicht immer, sie würden die Zuordnung verschieben)
+  // (ohne die Bildschirm-Auswahlen für Aktenzeichen und – in älteren
+  // Dateien – Projekt: die gibt es nicht immer, sie würden die Zuordnung
+  // verschieben)
   const SEL = 'select:not([data-projektwahl]):not(.az-wahl)';
   const qs = quelle.querySelectorAll(SEL);
   const zs = ziel.querySelectorAll(SEL);
@@ -150,8 +151,9 @@ export async function protokollAusText(text, entwurf) {
   zusatzdatumAktualisieren(ziel);
   ziel.querySelectorAll('[data-feld], textarea').forEach((el) => el.dispatchEvent(new Event('input', { bubbles: true })));
 
-  // Gewähltes Projekt (für die Flächen auf den Karten) mit übernehmen.
-  ziel.dataset.projektId = quelle.getAttribute('data-projekt-id') || '';
+  // Projekt des Protokolls oben in der Leiste wählen (Flächen auf den Karten,
+  // Stunden, Speicherort).
+  protokollProjektGeladen(ziel, quelle.getAttribute('data-projekt-id') || '');
 
   // Korrigieren oder Folgeprotokoll? Nur fragen, wenn die Datei Bilder hat.
   if (entwurf) {
@@ -174,7 +176,6 @@ export async function protokollAusText(text, entwurf) {
     return;
   }
 
-  karteAktualisieren(ziel);
   // Nummer im Titel ist meist die des geladenen Protokolls – fürs
   // Folgeprotokoll markieren, damit sie gleich überschrieben werden kann.
   const nummerFeld = ziel.querySelector('[data-feld=nummer]');

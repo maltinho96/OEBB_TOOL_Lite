@@ -7,9 +7,10 @@
 import * as XLSX from 'xlsx-js-style';
 import { istAndroidApp, androidSpeichern } from '../core/android.js';
 import { statusText, datumDeutsch } from '../core/util.js';
-import { grundordnerHolen, istDesktop, speichernUnter } from '../core/storage/index.js';
+import { grundordnerHolen, istDesktop, speichernUnter, pdfDirektMoeglich, gespeicherterProjektordner } from '../core/storage/index.js';
+import { pdfMitDialog } from '../ui/werkzeuge.js';
 import { dbLesen } from '../core/db.js';
-import { dbSetzen } from '../core/zustand.js';
+import { dbSetzen, dbHolen, projektAktiv } from '../core/zustand.js';
 import { projektStundenzeilen, nachMonat, monatsName, smNummer, abrechnungVon } from '../domain/stunden.js';
 
 // ---------- Excel-Arbeitsmappe bauen ----------
@@ -117,6 +118,15 @@ function arbeitsmappeBauen(db, pid, mkey) {
   return wb;
 }
 
+// z. B. Stundennachweis_Beelitz_SM211343225_November-2026.xlsx
+function nachweisName(p, mkey, endung) {
+  const ort = (p.ort || p.name || 'Projekt').replace(/[^\wäöüÄÖÜß-]+/g, '-');
+  const sm = smNummer(p);
+  const monat = mkey && mkey !== 'alle' ? '_' + monatsName(mkey).replace(' ', '-') : '';
+  // Projektnummern lauten meist schon „SM…“ – dann nicht doppelt.
+  return 'Stundennachweis_' + ort + (sm ? '_' + (/^SM/i.test(sm) ? sm : 'SM' + sm) : '') + monat + '.' + endung;
+}
+
 async function projektExportieren(pid, mkey) {
   const ordner = await grundordnerHolen(true);
   if (!ordner) { statusText('Bitte zuerst den Grundordner festlegen.'); return; }
@@ -124,13 +134,10 @@ async function projektExportieren(pid, mkey) {
   dbSetzen(db);
   const wb = arbeitsmappeBauen(db, pid, mkey);
   if (!wb) { alert('Für diese Auswahl sind keine Stunden eingetragen.'); return; }
-  const p = db.projekte[pid];
-  const ort = (p.ort || p.name || 'Projekt').replace(/[^\wäöüÄÖÜß-]+/g, '-');
-  const sm = smNummer(p);
-  const monat = mkey && mkey !== 'alle' ? '_' + monatsName(mkey).replace(' ', '-') : '';
-  const name = 'Stundennachweis_' + ort + (sm ? '_SM' + sm : '') + monat + '.xlsx';
+  const name = nachweisName(db.projekte[pid], mkey, 'xlsx');
   if (istDesktop()) {
-    await speichernUnter(name, ordner, { base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }) },
+    const start = (await gespeicherterProjektordner(pid).catch(() => null)) || ordner;
+    await speichernUnter(name, start, { base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }) },
       { name: 'Excel', extensions: ['xlsx'] }).catch((e) => alert('Speichern fehlgeschlagen:\n' + e));
     return;
   }
@@ -142,17 +149,36 @@ async function projektExportieren(pid, mkey) {
   XLSX.writeFile(wb, name);
 }
 
-function exPdf() {
+// Nur der Stundenzettel kommt aufs Papier/ins PDF.
+function nurZettelDrucken() {
   const st = document.createElement('style');
   st.textContent = '@media print{ .blatt > section:not(#tab-stunden){display:none !important;} ' +
     '#st-erfassen{display:none !important;} .sub-tabs{display:none !important;} h1{display:none !important;} details{display:none !important;} }';
   document.head.appendChild(st);
-  window.print();
-  setTimeout(() => st.remove(), 500);
+  return st;
+}
+
+// Windows-Programm: PDF direkt in den Protokollordner des Projekts;
+// sonst Druckdialog des Browsers.
+async function exPdf() {
+  const pid = projektAktiv();
+  const mkey = document.getElementById('exMonat').value;
+  const db = dbHolen();
+  if (!pid || !mkey || !db || !db.projekte[pid]) { alert('Für diese Auswahl sind keine Stunden eingetragen.'); return; }
+  if (!pdfDirektMoeglich()) {
+    const st = nurZettelDrucken();
+    window.print();
+    setTimeout(() => st.remove(), 500);
+    return;
+  }
+  let st = null;
+  await pdfMitDialog(nachweisName(db.projekte[pid], mkey, 'pdf'), await gespeicherterProjektordner(pid).catch(() => null),
+    () => { st = nurZettelDrucken(); },
+    () => st.remove());
 }
 
 async function exXlsx() {
-  const pid = document.getElementById('exProjekt').value;
+  const pid = projektAktiv();
   const mkey = document.getElementById('exMonat').value;
   if (!pid || !mkey) return;
   await projektExportieren(pid, mkey);
@@ -162,6 +188,12 @@ async function exXlsx() {
 
 // Verdrahtet die Export-Knöpfe im Stunden-Reiter (data-aktion="ex-*").
 export function xlsxExportInit() {
+  if (pdfDirektMoeglich()) {
+    document.querySelectorAll('[data-aktion="ex-pdf"]').forEach((b) => {
+      b.textContent = '📄 PDF speichern…';
+      b.title = 'PDF direkt im Protokollordner des Projekts speichern';
+    });
+  }
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-aktion]');
     if (!btn) return;

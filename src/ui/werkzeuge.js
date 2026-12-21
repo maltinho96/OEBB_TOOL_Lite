@@ -1,9 +1,12 @@
-// Verdrahtet den Werkzeugleisten-Knopf "Drucken/PDF" (druckt den aktuell
-// sichtbaren Reiter über druck.css). 'speichern' verdrahtet
-// export/html-export.js.
+// Verdrahtet die Werkzeugleisten-Knöpfe fürs PDF:
+//  - Windows-Programm: „PDF speichern…“ – PDF direkt in den Protokollordner
+//    des gewählten Projekts (ersetzt dort „Drucken / PDF“),
+//  - sonst „Drucken / PDF“ (Druckdialog, druckt den sichtbaren Reiter über
+//    druck.css).
+// 'speichern' verdrahtet export/html-export.js.
 
 import { statusText } from '../core/util.js';
-import { istDesktop, pdfSpeichern } from '../core/storage/index.js';
+import { pdfDirektMoeglich, pdfSpeichern } from '../core/storage/index.js';
 import { dateinameBauen, protokollTabOderHinweis, projektStartordner } from '../export/html-export.js';
 
 // Die Fußzeile mit "Seite x/y" (ui/fusszeile.js) beherrschen nur Chrome
@@ -28,39 +31,46 @@ function drucken() {
   window.print();
 }
 
-// Windows-Programm: PDF direkt in den Protokollordner des gewählten Projekts
-// (der Druckdialog kann keinen Zielordner vorgeben).
-async function alsPdfSpeichern() {
-  const tab = protokollTabOderHinweis();
-  if (!tab) return;
-  const start = await projektStartordner(tab);
-  const name = dateinameBauen(tab).replace(/\.html$/, '.pdf');
-  let vorbereitet = false;
+// Windows-Programm: PDF über den Speichern-Dialog (Start im Projektordner)
+// direkt aus der Druckansicht erzeugen. vorbereiten/aufraeumen umschließen
+// die Erzeugung (z. B. Druckbilder der Karten, nur Stundenzettel zeigen).
+export async function pdfMitDialog(name, start, vorbereiten, aufraeumen) {
+  let bereit = false;
   try {
     const ziel = await pdfSpeichern(name, start, async () => {
-      // Dieselben Vorbereitungen wie beim Drucken (Kartenbilder, Fußzeile, Textfelder).
-      window.dispatchEvent(new Event('beforeprint'));
-      vorbereitet = true;
+      await vorbereiten();
+      bereit = true;
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 300)));
     });
     if (ziel) statusText('📄 PDF gespeichert: ' + ziel);
   } catch (e) {
     alert('PDF konnte nicht gespeichert werden:\n' + (e && e.message ? e.message : e));
   } finally {
-    if (vorbereitet) window.dispatchEvent(new Event('afterprint'));
+    if (bereit) aufraeumen();
   }
+}
+
+// Protokoll als PDF in den Protokollordner des gewählten Projekts (der
+// Druckdialog kann keinen Zielordner vorgeben). Dieselben Vorbereitungen wie
+// beim Drucken (Kartenbilder, Fußzeile, Textfelder) über before/afterprint.
+async function alsPdfSpeichern() {
+  const tab = protokollTabOderHinweis();
+  if (!tab) return;
+  await pdfMitDialog(dateinameBauen(tab).replace(/\.html$/, '.pdf'), await projektStartordner(tab),
+    () => window.dispatchEvent(new Event('beforeprint')),
+    () => window.dispatchEvent(new Event('afterprint')));
 }
 
 export function werkzeugeInit() {
   const leiste = document.querySelector('.werkzeuge');
   if (!leiste) return;
-  if (istDesktop() && /Windows/.test(navigator.userAgent)) {
-    leiste.querySelectorAll('[data-aktion="pdf-speichern"]').forEach((btn) => {
-      btn.hidden = false;
-      btn.addEventListener('click', alsPdfSpeichern);
-    });
-  }
+  const direkt = pdfDirektMoeglich();
+  leiste.querySelectorAll('[data-aktion="pdf-speichern"]').forEach((btn) => {
+    btn.hidden = !direkt;
+    if (direkt) btn.addEventListener('click', alsPdfSpeichern);
+  });
   leiste.querySelectorAll('[data-aktion="drucken"]').forEach((btn) => {
-    btn.addEventListener('click', drucken);
+    btn.hidden = direkt;
+    if (!direkt) btn.addEventListener('click', drucken);
   });
 }

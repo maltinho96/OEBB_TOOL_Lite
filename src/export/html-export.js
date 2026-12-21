@@ -96,6 +96,7 @@ export async function protokollInhalt(tab, entwurf) {
   // Bild ersetzt (spart die vielen Kachel-Bilder und läuft ohne Leaflet).
   druckbilderJetzt(tab);
   const kopie = tab.cloneNode(true);
+  delete kopie.dataset.projektSync; // nur Bildschirm-Zustand (ui/projektwahl.js)
   kopie.querySelectorAll('.hat-druckbild > .leaflet-container').forEach((k) => k.remove());
   await bildElementeEinbetten(kopie);
   const meta = metaAusTab(tab);

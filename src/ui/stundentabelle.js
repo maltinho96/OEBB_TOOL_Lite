@@ -3,12 +3,12 @@
 // (ui/stundenuebernahme.js). Je nach Projekt wird in Stunden (Stundensatz:
 // AD- und ID-Zeile) oder in Tagen (Tagessatz: eine Zeile je Tag) erfasst.
 // Der Excel-/PDF-Export lebt in export/xlsx-export.js.
+// Das Projekt kommt aus der Auswahl oben in der Leiste (ui/projektwahl.js).
 
-import { esc, statusText, datumDeutsch, projektOptionen } from '../core/util.js';
-import { projektIdsSortiert } from '../domain/projekt.js';
+import { esc, statusText, datumDeutsch } from '../core/util.js';
 import { grundordnerHolen } from '../core/storage/index.js';
 import { dbLesen, dbAendern } from '../core/db.js';
-import { dbSetzen, dbHolen } from '../core/zustand.js';
+import { dbSetzen, dbHolen, projektAktiv } from '../core/zustand.js';
 import { logo } from '../schema/felder.js';
 import { reiterAnlegen } from './tabs.js';
 import {
@@ -29,7 +29,7 @@ import {
 function stundenTabHtml() {
   return `
 ${logo()}
-<h1>Stunden</h1>
+<h1 id="stTitel">Stunden</h1>
 <div class="sub-tabs kein-druck">
   <button class="sub2-knopf aktiv" data-st="erfassen">🕒 Stunden erfassen</button>
   <button class="sub2-knopf" data-st="export">📄 Stundenzettel exportieren</button>
@@ -37,8 +37,6 @@ ${logo()}
 
 <div id="st-erfassen">
   <p class="kein-druck" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-    <b>Projekt:</b>
-    <select id="stProjekt" style="font:inherit; padding:4px; min-width:240px;"></select>
     <button class="ordner-knopf" data-aktion="st-speichern">💾 Alle Stunden speichern</button>
     <span id="stStatus" style="color:#555;"></span>
   </p>
@@ -53,8 +51,6 @@ ${logo()}
 
 <div id="st-export" style="display:none">
   <p class="kein-druck" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-    <b>Projekt:</b>
-    <select id="exProjekt" style="font:inherit; padding:4px; min-width:240px;"></select>
     <b>Monat:</b>
     <select id="exMonat" style="font:inherit; padding:4px; min-width:150px;"></select>
     <button class="ordner-knopf" data-aktion="ex-pdf">🖨 Als PDF drucken</button>
@@ -78,15 +74,7 @@ ${logo()}
 // ---------- Sub-Reiter (erfassen / export) ----------
 
 export function stBereich(name) {
-  // Beim Wechsel im selben Projekt bleiben.
-  const st = document.getElementById('stProjekt');
-  const ex = document.getElementById('exProjekt');
-  if (name === 'export') {
-    exProjekteFuellen(st.value);
-  } else if (ex.value && ex.value !== st.value && [...st.options].some((o) => o.value === ex.value)) {
-    st.value = ex.value;
-    stTabRendern();
-  }
+  if (name === 'export') exMonateFuellen();
   document.getElementById('st-erfassen').style.display = name === 'erfassen' ? '' : 'none';
   document.getElementById('st-export').style.display = name === 'export' ? '' : 'none';
   document.querySelectorAll('.sub2-knopf').forEach((b) => {
@@ -97,6 +85,7 @@ export function stBereich(name) {
 // ---------- Laden / Projektauswahl ----------
 
 async function stundenTabAnzeigen(interaktiv) {
+  await ungespeichertePruefen();
   const ordner = await grundordnerHolen(interaktiv);
   const status = document.getElementById('stStatus');
   if (!ordner) {
@@ -105,18 +94,18 @@ async function stundenTabAnzeigen(interaktiv) {
   }
   const db = await dbLesen(ordner);
   dbSetzen(db);
-  const sel = document.getElementById('stProjekt');
-  const vorher = sel.value;
-  sel.innerHTML = projektOptionen(db, projektIdsSortiert(db));
-  // Vorwahl aus „In Stunden überführen“ hat Vorrang.
-  const vorwahl = sel.dataset.vorwahl;
-  delete sel.dataset.vorwahl;
-  if (vorwahl && db.projekte[vorwahl]) sel.value = vorwahl;
-  else if (vorher && db.projekte[vorher]) sel.value = vorher;
   status.textContent = '';
   einstellungenLaden(db);
+  neuZeigen();
+}
+
+// Erfassung und Export für das oben gewählte Projekt neu zeichnen.
+function neuZeigen() {
+  const db = dbHolen();
+  const p = db && db.projekte[projektAktiv()];
+  document.getElementById('stTitel').textContent = 'Stunden' + (p ? ' – ' + (p.name || '') : '');
   stTabRendern();
-  exProjekteFuellen(sel.value);
+  exMonateFuellen();
 }
 
 function einstellungenLaden(db) {
@@ -150,13 +139,21 @@ async function einstellungenSpeichern() {
 
 // ---------- Stundentabelle (Erfassung) ----------
 
+// Für welches Projekt die Tabelle gerade steht und ob seitdem etwas
+// eingetippt wurde (dann vor dem Neuzeichnen nachfragen).
+let gezeigt = '';
+let geaendert = false;
+
 function stTabRendern() {
   const ziel = document.getElementById('stundenTabelle');
-  const pid = document.getElementById('stProjekt').value;
+  const pid = projektAktiv();
   const db = dbHolen();
-  document.getElementById('stTerminZeile').style.display = db && pid && db.projekte[pid] ? 'flex' : 'none';
-  if (!db || !pid || !db.projekte[pid]) {
-    ziel.innerHTML = '<p>Kein Projekt gewählt – ggf. zuerst im Reiter „Projekte“ ein Projekt anlegen.</p>';
+  gezeigt = db && pid && db.projekte[pid] ? pid : '';
+  geaendert = false;
+  document.getElementById('stTerminZeile').style.display = gezeigt ? 'flex' : 'none';
+  if (!gezeigt) {
+    ziel.innerHTML = '<p>Kein Projekt gewählt – oben in der Leiste ein Projekt wählen ' +
+      '(neue Projekte legst du im Reiter „Projekte“ an).</p>';
     return;
   }
   const p = db.projekte[pid];
@@ -204,7 +201,7 @@ function stTabRendern() {
 
 // Ganzen Eintrag (Protokoll) aus der Stundentabelle entfernen.
 async function stEintragEntfernen(btn) {
-  const pid = document.getElementById('stProjekt').value;
+  const pid = gezeigt;
   const datei = decodeURIComponent(btn.dataset.datei);
   if (!pid || !confirm('Eintrag „' + datei + '“ mit allen erfassten Zeilen aus der Stundentabelle entfernen?\n(Eine Protokolldatei selbst bleibt.)')) return;
   const proDatei = tabelleLesen(); // ungespeicherte Eingaben der übrigen Einträge behalten
@@ -273,7 +270,7 @@ function zeilenUebernehmen(p, proDatei) {
 // Termin ohne Protokoll nachtragen (eigener Eintrag). Ungespeicherte
 // Eingaben in der Tabelle werden dabei mitgespeichert.
 async function stTerminPlus() {
-  const pid = document.getElementById('stProjekt').value;
+  const pid = gezeigt;
   const datum = document.getElementById('stTerminDatum').value;
   const bezeichnung = document.getElementById('stTerminText').value.trim();
   if (!pid) return;
@@ -298,10 +295,12 @@ async function stTerminPlus() {
 }
 
 async function stTabSpeichern() {
-  const pid = document.getElementById('stProjekt').value;
-  if (!pid) return;
-  const proDatei = tabelleLesen();
+  await speichernFuer(gezeigt, tabelleLesen());
+  stTabRendern();
+}
 
+async function speichernFuer(pid, proDatei) {
+  if (!pid) return;
   const ordner = await grundordnerHolen(true);
   if (!ordner) return;
   const db = await dbAendern(ordner, (db) => {
@@ -310,24 +309,29 @@ async function stTabSpeichern() {
   dbSetzen(db);
   const p = db.projekte[pid];
   const gesamt = p ? Object.values(p.eintraege || {}).reduce((s, e) => s + stundenSumme(e), 0) : 0;
-  document.getElementById('stStatus').textContent = 'Gespeichert – ' + gesamt + ' ' + einheit(p, true) + ' im Projekt.';
-  stTabRendern();
+  document.getElementById('stStatus').textContent = 'Gespeichert – ' + gesamt + ' ' + einheit(p, true) +
+    ' im Projekt' + (p && p.name ? ' „' + p.name + '“' : '') + '.';
+}
+
+// Vor dem Neuzeichnen (Projektwechsel, Reiterwechsel, Aktualisieren):
+// eingetippte, noch nicht gespeicherte Stunden nicht stillschweigend verwerfen.
+async function ungespeichertePruefen() {
+  if (!geaendert || !gezeigt) return;
+  const pid = gezeigt;
+  const proDatei = tabelleLesen();
+  geaendert = false;
+  const db = dbHolen();
+  const name = db && db.projekte[pid] ? db.projekte[pid].name : '';
+  if (confirm('In der Stundentabelle' + (name ? ' von „' + name + '“' : '') + ' gibt es ungespeicherte Änderungen.\n\n' +
+    'OK = jetzt speichern\nAbbrechen = verwerfen')) {
+    await speichernFuer(pid, proDatei);
+  }
 }
 
 // ---------- Export-Vorschau (Auswahl + Stundenzettel-HTML) ----------
 
-function exProjekteFuellen(wunsch) {
-  const sel = document.getElementById('exProjekt');
-  const db = dbHolen();
-  if (!db) { document.getElementById('exStatus').textContent = 'Noch keine Projektdaten geladen.'; return; }
-  const vorher = wunsch || sel.value;
-  sel.innerHTML = projektOptionen(db, projektIdsSortiert(db));
-  if (vorher && db.projekte[vorher]) sel.value = vorher;
-  exMonateFuellen();
-}
-
 export function exMonateFuellen() {
-  const pid = document.getElementById('exProjekt').value;
+  const pid = projektAktiv();
   const sel = document.getElementById('exMonat');
   const db = dbHolen();
   if (!db || !db.projekte[pid]) { sel.innerHTML = ''; return; }
@@ -339,7 +343,7 @@ export function exMonateFuellen() {
 }
 
 export function exVorschau() {
-  const pid = document.getElementById('exProjekt').value;
+  const pid = projektAktiv();
   const mkey = document.getElementById('exMonat').value;
   const ziel = document.getElementById('exVorschau');
   const db = dbHolen();
@@ -399,16 +403,10 @@ export function stundenTabInit(mount) {
   section.querySelectorAll('[data-st]').forEach((btn) => {
     btn.addEventListener('click', () => stBereich(btn.dataset.st));
   });
-  document.getElementById('stProjekt').addEventListener('change', () => {
-    stTabRendern();
-    exProjekteFuellen(document.getElementById('stProjekt').value); // Export zieht mit
-  });
-  document.getElementById('exProjekt').addEventListener('change', () => {
-    // Auswahl im Export auch fürs Erfassen übernehmen (gleiches Projekt).
-    const st = document.getElementById('stProjekt');
-    const ex = document.getElementById('exProjekt');
-    if ([...st.options].some((o) => o.value === ex.value)) { st.value = ex.value; stTabRendern(); }
-    exMonateFuellen();
+  document.getElementById('stundenTabelle').addEventListener('input', () => { geaendert = true; });
+  document.addEventListener('projekt-gewechselt', async () => {
+    await ungespeichertePruefen();
+    neuZeigen();
   });
   document.getElementById('exMonat').addEventListener('change', exVorschau);
 
@@ -417,10 +415,10 @@ export function stundenTabInit(mount) {
     if (!btn) return;
     switch (btn.dataset.aktion) {
       case 'st-speichern': stTabSpeichern(); break;
-      case 'st-zeile-plus': stZeilePlus(btn); break;
+      case 'st-zeile-plus': stZeilePlus(btn); geaendert = true; break;
       case 'st-eintrag-entfernen': stEintragEntfernen(btn); break;
       case 'st-termin-plus': stTerminPlus(); break;
-      case 'st-zeile-entfernen': btn.closest('tr').remove(); break;
+      case 'st-zeile-entfernen': btn.closest('tr').remove(); geaendert = true; break;
       case 'einst-speichern': einstellungenSpeichern(); break;
       // ex-pdf / ex-xlsx: verdrahtet in export/xlsx-export.js
     }
@@ -429,6 +427,8 @@ export function stundenTabInit(mount) {
 
 // Wird beim Wechsel auf den Stunden-Reiter aufgerufen (siehe ui/tabs.js
 // tabWechselHook), analog zu ui/karte.js.
+// Beim Verlassen des Reiters nach ungespeicherten Änderungen fragen.
 export function stundenBeiAnzeigeAktualisieren(id) {
   if (id === 'tab-stunden') stundenTabAnzeigen(false);
+  else ungespeichertePruefen();
 }
