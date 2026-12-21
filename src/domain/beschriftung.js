@@ -116,7 +116,7 @@ function verteilen(liste, von, bis) {
 
 // Beschriftet eine dichte Reihe; gibt die Schilder zurück (oder null, wenn
 // es keine Reihe ist).
-function reiheBeschriften(punkte, idx, breiteVon, hoehe) {
+function reiheBeschriften(punkte, idx, breiteVon, hoehe, r) {
   const a = achse(idx.map((i) => punkte[i]));
   if (!a) return null;
   const t = (p) => (p.x - a.mx) * a.d.x + (p.y - a.my) * a.d.y;
@@ -142,12 +142,30 @@ function reiheBeschriften(punkte, idx, breiteVon, hoehe) {
     });
     if (!passt && g < sortiert.length) continue;
     [1, -1].forEach((seite) => verteilen(schilder.filter((x) => x.seite === seite), von, bis));
+    // Quer zur Reihe so weit nach außen rücken, bis das Schild keinen Punkt
+    // (und kein anderes Schild) verdeckt – erst die eigene Seite, dann die
+    // andere. Entlang der Reihe überlappen sich die Schilder einer Seite nie
+    // (verteilen), egal wie weit außen sie stehen.
+    const rechteck = (x, seite, q) => {
+      const cx = a.mx + a.d.x * x.pos + a.n.x * seite * q;
+      const cy = a.my + a.d.y * x.pos + a.n.y * seite * q;
+      return { x: cx - x.w / 2, y: cy - hoehe / 2, w: x.w, h: hoehe, cx, cy };
+    };
     return schilder.map((x) => {
-      const q = ABSTAND + tiefe(x.w) / 2;
-      const cx = a.mx + a.d.x * x.pos + a.n.x * x.seite * q;
-      const cy = a.my + a.d.y * x.pos + a.n.y * x.seite * q;
       const p = punkte[x.punkt];
-      return { x: cx - x.w / 2, y: cy - hoehe / 2, w: x.w, h: hoehe, text: x.text, punkt: x.punkt, linie: [p.x, p.y, cx, cy] };
+      const basis = ABSTAND + tiefe(x.w) / 2;
+      let b = null;
+      for (const seite of [x.seite, -x.seite]) {
+        for (let q = basis; q <= basis + 60 && !b; q += 5) {
+          const kand = rechteck(x, seite, q);
+          if (r.frei(kand)) b = kand;
+        }
+        if (b) break;
+      }
+      if (!b) b = rechteck(x, x.seite, basis);
+      const schild = { x: b.x, y: b.y, w: x.w, h: hoehe, text: x.text, punkt: x.punkt, linie: [p.x, p.y, b.cx, b.cy] };
+      r.rein(schild);
+      return schild;
     });
   }
   return null;
@@ -186,10 +204,10 @@ export function beschriftungPlatzieren(punkte, groesse, breiteVon, hoehe = 14) {
   const fertig = []; // Schilder der dichten Reihen (schon endgültig)
   const inReihe = new Set();
   dichteGruppen(punkte).filter((g) => g.length >= 3).forEach((g) => {
-    const schilder = reiheBeschriften(punkte, g, breiteVon, hoehe);
+    const schilder = reiheBeschriften(punkte, g, breiteVon, hoehe, r);
     if (!schilder) return;
     g.forEach((i) => inReihe.add(i));
-    schilder.forEach((sch) => { r.rein(sch); fertig.push(sch); });
+    schilder.forEach((sch) => fertig.push(sch));
   });
   // Übrige Punkte von oben links nach unten rechts.
   const reihenfolge = punkte.map((p, i) => i).filter((i) => !inReihe.has(i))
