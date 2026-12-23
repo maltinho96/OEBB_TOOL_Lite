@@ -7,12 +7,12 @@
 //   gemeinsamen Datenbank; angezeigt im Kartenreiter und in den Karten über
 //   den Foto-Blöcken der Protokolle (nicht im Übersichtsplan).
 
-import { esc, statusText } from '../core/util.js';
-import { grundordnerHolen } from '../core/storage/index.js';
-import { dbAendern } from '../core/db.js';
-import { dbSetzen, dbHolen, projektAktiv, projektAktivDaten } from '../core/zustand.js';
+import { esc } from '../core/util.js';
+import { dbSpeichern } from '../core/db.js';
+import { dbHolen, projektAktiv, projektAktivDaten } from '../core/zustand.js';
 import {
-  ebenenListe, projektEbenen, standardEbenen, dienstAusLink, capabilitiesUrl, ebenenAusCapabilities, STANDARD_MINZOOM,
+  ebenenListe, projektEbenen, standardEbenen, standardSchalten, standardVergessen,
+  dienstAusLink, capabilitiesUrl, ebenenAusCapabilities, STANDARD_MINZOOM,
 } from '../domain/fachebenen.js';
 import { fachebenenAnwenden, ebenenMeldung, ebenenFarbe, ebenenFelder, projektOrt } from './fachebenen.js';
 
@@ -154,11 +154,8 @@ function zumProjekt() {
 
 // Änderung in die gemeinsame Datenbank schreiben, dann Liste und Karte auffrischen.
 async function dbAendernUndZeigen(fn) {
-  const ordner = await grundordnerHolen(true);
-  if (!ordner) { statusText('Bitte zuerst den Grundordner festlegen.'); return; }
-  const db = await dbAendern(ordner, fn);
-  dbSetzen(db);
-  listeZeigen();
+  await dbSpeichern(fn);
+  listeZeigen(); // auch wenn nicht gespeichert wurde: Haken wieder auf den echten Stand
   anwenden();
 }
 
@@ -193,10 +190,7 @@ function standardAnSetzen(id, an) {
   const pid = projektAktiv();
   if (!pid) return;
   dbAendernUndZeigen((db) => {
-    const p = db.projekte[pid];
-    if (!p) return;
-    p.standardAn = p.standardAn || {};
-    p.standardAn[id] = an;
+    if (db.projekte[pid]) standardSchalten(db.projekte[pid], id, an);
   });
 }
 
@@ -212,8 +206,7 @@ function zumStandard(id) {
     const i = p.ebenen.findIndex((x) => x.id === id);
     if (i < 0) return;
     const [ebene] = p.ebenen.splice(i, 1);
-    p.standardAn = p.standardAn || {};
-    p.standardAn[id] = !!ebene.an;
+    standardSchalten(p, id, ebene.an);
     delete ebene.an;
     liste.push(ebene);
   });
@@ -236,7 +229,7 @@ function standardZurueck(id) {
     ebene.an = !!(p.standardAn && p.standardAn[id]);
     p.ebenen = Array.isArray(p.ebenen) ? p.ebenen : [];
     p.ebenen.push(ebene);
-    Object.values(db.projekte).forEach((q) => { if (q && q.standardAn) delete q.standardAn[id]; });
+    standardVergessen(db, id);
   });
 }
 
@@ -247,7 +240,7 @@ function standardEntfernen(id) {
   standardSpeichern((liste, db) => {
     const i = liste.findIndex((x) => x.id === id);
     if (i >= 0) liste.splice(i, 1);
-    Object.values(db.projekte).forEach((p) => { if (p && p.standardAn) delete p.standardAn[id]; });
+    standardVergessen(db, id);
   });
 }
 
@@ -301,6 +294,11 @@ async function pruefen() {
   await capabilitiesLaden();
 }
 
+// Zoomstufe aus einem Eingabefeld, begrenzt auf den erlaubten Bereich.
+function zoomAusFeld(feld) {
+  return Math.min(19, Math.max(5, parseInt(feld.value, 10) || STANDARD_MINZOOM));
+}
+
 async function uebernehmen() {
   const ebene = document.getElementById('ebEbene').value.trim();
   if (!ebene) { alert('Bitte eine Ebene wählen oder eintragen.'); return; }
@@ -310,7 +308,7 @@ async function uebernehmen() {
     typ: document.getElementById('ebTyp').value,
     url: entwurf.url,
     layer: ebene,
-    minZoom: Math.min(19, Math.max(5, parseInt(document.getElementById('ebMinZoom').value, 10) || STANDARD_MINZOOM)),
+    minZoom: zoomAusFeld(document.getElementById('ebMinZoom')),
     an: true,
   };
   const alsStandard = document.getElementById('ebAlsStandard').checked;
@@ -322,8 +320,7 @@ async function uebernehmen() {
     delete neu.an;
     await standardSpeichern((liste, db) => {
       liste.push(neu);
-      const p = db.projekte[pid];
-      if (p) { p.standardAn = p.standardAn || {}; p.standardAn[neu.id] = true; } // hier gleich an
+      if (db.projekte[pid]) standardSchalten(db.projekte[pid], neu.id, true); // hier gleich an
     });
   } else {
     await speichern((liste) => liste.push(neu));
@@ -374,7 +371,7 @@ export function ebenenverwaltungInit(section, leafletKarte) {
       ebeneAendern(t.dataset.ebNummer, std, (x) => { if (n) x.nummer = n; else delete x.nummer; });
     }
     if (t.dataset.ebZoom) {
-      const z = Math.min(19, Math.max(5, parseInt(t.value, 10) || STANDARD_MINZOOM));
+      const z = zoomAusFeld(t);
       ebeneAendern(t.dataset.ebZoom, std, (x) => { x.minZoom = z; });
     }
   });

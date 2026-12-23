@@ -66,10 +66,18 @@ export function projektStatus(p) {
   return (p && p.status) || 'aktuell';
 }
 
+// Ist name hauptverantwortlich für das Projekt? ('' = niemand angemeldet)
+export function istHauptverantwortlich(p, name) {
+  return !!name && !!p && p.hauptverantwortlich === name;
+}
+
 // Projekt-IDs alphabetisch nach Name; filter = Status oder 'alle'/leer.
-export function projektIdsSortiert(db, filter) {
+// zuerstVon: Projekte, für die diese Person hauptverantwortlich ist, stehen
+// oben (untereinander weiter alphabetisch).
+export function projektIdsSortiert(db, filter, zuerstVon) {
   const projekte = (db && db.projekte) || {};
+  const rang = (id) => (istHauptverantwortlich(projekte[id], zuerstVon) ? 0 : 1);
   return Object.keys(projekte)
     .filter((id) => !filter || filter === 'alle' || projektStatus(projekte[id]) === filter)
-    .sort((a, b) => (projekte[a].name || '').localeCompare(projekte[b].name || ''));
+    .sort((a, b) => rang(a) - rang(b) || (projekte[a].name || '').localeCompare(projekte[b].name || ''));
 }

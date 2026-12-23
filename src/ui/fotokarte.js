@@ -21,7 +21,7 @@
 import L from 'leaflet';
 import { KARTE_START } from '../config/konstanten.js';
 import { osmEbene } from './karte.js';
-import { dbHolen } from '../core/zustand.js';
+import { projektDaten } from '../core/zustand.js';
 import { druckbildAnmelden, druckbildPlanen } from './kartenbild.js';
 import { fachebenenAnwenden } from './fachebenen.js';
 
@@ -96,17 +96,8 @@ function karteErzeugen(div) {
   return karte;
 }
 
-// Das im Protokoll gewählte Projekt (aus der Datenbank).
-function projektVon(tab) {
-  const pid = tab.dataset.projektId;
-  const db = dbHolen();
-  return pid && db && db.projekte ? db.projekte[pid] : null;
-}
-
-function projektFlaechen(tab) {
-  const p = projektVon(tab);
-  return (p && p.flaechen) || [];
-}
+// Flächen (Shapes) eines Projekts (oder leer).
+const flaechenVon = (p) => (p && p.flaechen) || [];
 
 // Zeichnet die Shapes in eine LayerGroup, gibt ihre Eckpunkte zurück.
 function flaechenZeichnen(gruppe, flaechen) {
@@ -139,7 +130,7 @@ function buchstabe(i) {
 
 // ---------- 1. Übersichtsplan ----------
 
-function uebersichtAktualisieren(tab) {
+function uebersichtAktualisieren(tab, projekt) {
   const div = tab.querySelector('.plankarte-map');
   if (!div) return;
   let e = uebersichten.get(tab);
@@ -151,7 +142,7 @@ function uebersichtAktualisieren(tab) {
   e.flaechen.clearLayers();
   e.rechtecke.clearLayers();
 
-  const ecken = flaechenZeichnen(e.flaechen, projektFlaechen(tab));
+  const ecken = flaechenZeichnen(e.flaechen, flaechenVon(projekt));
 
   const punkte = [];
   tab.querySelectorAll('.abb-bilder img[data-lat][data-lng]').forEach((img) => {
@@ -184,7 +175,7 @@ function uebersichtAktualisieren(tab) {
 
 // ---------- 2. Karte über jedem Foto-Block ----------
 
-function blockKarteAktualisieren(block, flaechen, projekt, nummerVon) {
+function blockKarteAktualisieren(block, projekt, nummerVon) {
   const huelle = block.querySelector('.abb-karte');
   if (!huelle) return;
 
@@ -210,7 +201,7 @@ function blockKarteAktualisieren(block, flaechen, projekt, nummerVon) {
     blockKarten.set(block, e);
   }
   e.gruppe.clearLayers();
-  flaechenZeichnen(e.gruppe, flaechen);
+  flaechenZeichnen(e.gruppe, flaechenVon(projekt));
   // Fachdaten-Ebenen (WMS/WFS) des Projekts – nur hier, nicht im Übersichtsplan.
   fachebenenAnwenden(e.karte, projekt);
 
@@ -241,15 +232,14 @@ function blockKarteAktualisieren(block, flaechen, projekt, nummerVon) {
 
 export function karteAktualisieren(tab) {
   if (!tab) return;
-  uebersichtAktualisieren(tab);
+  const projekt = projektDaten(tab.dataset.projektId); // das im Protokoll gewählte
+  uebersichtAktualisieren(tab, projekt);
 
   // Fortlaufende Abbildungsnummer je Foto (wie abbNummerieren in fotos.js).
   const nummerVon = new Map();
   tab.querySelectorAll('.fotoContainer .abb-bilder img').forEach((img, i) => nummerVon.set(img, i + 1));
 
-  const flaechen = projektFlaechen(tab);
-  const projekt = projektVon(tab);
   tab.querySelectorAll('.fotoContainer .abb').forEach((block) => {
-    blockKarteAktualisieren(block, flaechen, projekt, nummerVon);
+    blockKarteAktualisieren(block, projekt, nummerVon);
   });
 }

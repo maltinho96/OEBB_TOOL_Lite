@@ -7,10 +7,9 @@
 //   art:    fehler | wunsch | frage
 //   status: offen | in-arbeit | erledigt
 
-import { esc, statusText } from '../core/util.js';
-import { grundordnerHolen } from '../core/storage/index.js';
-import { dbLesen, dbAendern } from '../core/db.js';
-import { dbSetzen, dbHolen } from '../core/zustand.js';
+import { esc } from '../core/util.js';
+import { dbLaden, dbSpeichern } from '../core/db.js';
+import { dbHolen } from '../core/zustand.js';
 import { aktuellerNutzer } from '../core/nutzer.js';
 import { logo } from '../schema/felder.js';
 import { reiterAnlegen } from './tabs.js';
@@ -98,15 +97,12 @@ function listeZeigen() {
 }
 
 async function datenbankAendern(aenderung) {
-  const ordner = await grundordnerHolen(true);
-  if (!ordner) { statusText('Bitte zuerst den Grundordner festlegen.'); return false; }
-  const db = await dbAendern(ordner, (db) => {
+  const db = await dbSpeichern((db) => {
     db.support = Array.isArray(db.support) ? db.support : [];
     aenderung(db.support);
   });
-  dbSetzen(db);
-  listeZeigen();
-  return true;
+  listeZeigen(); // auch wenn nicht gespeichert wurde: Auswahl wieder auf den echten Stand
+  return !!db;
 }
 
 async function senden() {
@@ -130,16 +126,15 @@ async function senden() {
 }
 
 async function neuLaden() {
-  const ordner = await grundordnerHolen(false);
+  // Frisch aus der Datei lesen – Meldungen anderer sollen sofort sichtbar sein.
+  const db = await dbLaden(false);
   const hinweis = document.getElementById('supportOhneOrdner');
   const bereich = document.getElementById('supportBereich');
-  if (hinweis) hinweis.style.display = ordner ? 'none' : '';
-  if (bereich) bereich.style.display = ordner ? '' : 'none';
-  if (!ordner) return;
-  // Frisch aus der Datei lesen – Meldungen anderer sollen sofort sichtbar sein.
-  dbSetzen(await dbLesen(ordner));
+  if (hinweis) hinweis.style.display = db ? 'none' : '';
+  if (bereich) bereich.style.display = db ? '' : 'none';
+  if (!db) return;
   const von = document.getElementById('spVon');
-  if (von && !von.value) von.value = aktuellerNutzer() || '';
+  if (von && !von.value) von.value = aktuellerNutzer();
   listeZeigen();
 }
 

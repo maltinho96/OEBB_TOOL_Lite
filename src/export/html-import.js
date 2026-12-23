@@ -18,7 +18,7 @@ import { protokollProjektGeladen } from '../ui/projektwahl.js';
 import { einklappenAktualisieren } from '../ui/einklappen.js';
 import { fotosUebernehmen, unterschriftenUebernehmen, textMitUmbruechen } from '../ui/fotos.js';
 import { zusatzdatumAktualisieren } from '../ui/zusatzdatum.js';
-import { aktiverTab } from '../core/util.js';
+import { aktiverTab, fehlerText } from '../core/util.js';
 import { istDesktop, dateiOeffnen } from '../core/storage/index.js';
 import { projektStartordner } from './html-export.js';
 
@@ -196,7 +196,7 @@ async function ladenDialog(input) {
       const d = await dateiOeffnen(start, { name: 'HTML-Protokoll', extensions: ['html', 'htm'] });
       if (d) await protokollAusText(d.text);
     } catch (e) {
-      alert('Laden fehlgeschlagen:\n' + (e && e.message ? e.message : e));
+      alert('Laden fehlgeschlagen:\n' + fehlerText(e));
     }
     return;
   }

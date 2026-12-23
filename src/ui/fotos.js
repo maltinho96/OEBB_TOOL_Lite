@@ -22,6 +22,10 @@ let einzelbildMax = BILD_MAX.visualisierung;
 // Zielblock für "＋ Foto" (weiteres Foto in einen bestehenden Block).
 let zielBlock = null;
 
+function nichtLesbar(file) {
+  alert('Bild konnte nicht gelesen werden: ' + file.name);
+}
+
 // ---------- Einzelbildfelder (Unterschrift, Vis-Bild) ----------
 
 function einzelbildWaehlen(el, typ) {
@@ -31,11 +35,14 @@ function einzelbildWaehlen(el, typ) {
 
 async function einzelbildEinsetzen(file) {
   if (!file || !zielEinzelbild) return;
-  const url = await bildAlsDataUrl(file, einzelbildMax, BILD_QUALITAET);
-  zielEinzelbild.innerHTML = '';
-  const img = document.createElement('img');
-  img.src = url;
-  zielEinzelbild.appendChild(img);
+  const ziel = zielEinzelbild;
+  try {
+    const img = document.createElement('img');
+    img.src = await bildAlsDataUrl(file, einzelbildMax, BILD_QUALITAET);
+    ziel.replaceChildren(img);
+  } catch {
+    nichtLesbar(file);
+  }
 }
 
 // ---------- Abbildungs-Blöcke (Fotodokumentation, 1/2 Bilder) ----------
@@ -88,10 +95,19 @@ function abbNummerieren() {
   });
 }
 
+// Ein Foto in einen Block einsetzen; ein nicht lesbares Bild wird gemeldet
+// und übersprungen.
+async function fotoEinsetzen(block, file, ersatzGps) {
+  try {
+    block.querySelector('.abb-bilder').appendChild(await fotoMitGps(file, ersatzGps));
+  } catch {
+    nichtLesbar(file);
+  }
+}
+
 async function fotosVerarbeiten(files, ersatzGps) {
   const tab = aktiverTab();
-  const container = tab.querySelector('.fotoContainer') ? tab : null;
-  if (!container) {
+  if (!tab.querySelector('.fotoContainer')) {
     alert('Dieses Protokoll hat keine Fotodokumentation. Bitte zuerst den passenden Reiter öffnen.');
     return;
   }
@@ -99,11 +115,7 @@ async function fotosVerarbeiten(files, ersatzGps) {
   let block = null;
   for (let i = 0; i < liste.length; i++) {
     if (i % 2 === 0) block = neuerAbbBlock();
-    try {
-      block.querySelector('.abb-bilder').appendChild(await fotoMitGps(liste[i], ersatzGps));
-    } catch {
-      alert('Bild konnte nicht gelesen werden: ' + liste[i].name);
-    }
+    await fotoEinsetzen(block, liste[i], ersatzGps);
   }
   abbNummerieren();
   karteAktualisieren(tab);
@@ -159,8 +171,9 @@ export function fotosInit(root) {
   });
   einzelbildInput.addEventListener('change', async (e) => {
     if (!e.target.files.length) return;
-    await einzelbildEinsetzen(e.target.files[0]);
-    e.target.value = '';
+    const datei = e.target.files[0];
+    e.target.value = ''; // sonst löst dieselbe Datei beim nächsten Mal nichts aus
+    await einzelbildEinsetzen(datei);
   });
 
   // Fotodokumentations-Dropzone: Klick öffnet den Mehrfach-Dateidialog.
@@ -224,12 +237,12 @@ export function fotosInit(root) {
 
   blockFotoInput.addEventListener('change', async (e) => {
     if (!e.target.files.length || !zielBlock) return;
-    for (let i = 0; i < e.target.files.length; i++) {
-      zielBlock.querySelector('.abb-bilder').appendChild(await fotoMitGps(e.target.files[i]));
-    }
-    abbNummerieren();
-    karteAktualisieren(zielBlock.closest('.tab'));
+    const block = zielBlock;
+    const dateien = Array.from(e.target.files);
     e.target.value = '';
+    for (const datei of dateien) await fotoEinsetzen(block, datei);
+    abbNummerieren();
+    karteAktualisieren(block.closest('.tab'));
   });
 }
 

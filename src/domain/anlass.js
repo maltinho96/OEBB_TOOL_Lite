@@ -9,7 +9,7 @@ function istBerlin(lk, ort) {
 }
 
 // Welche Baumschutz-Regelung gilt (Berlin, Potsdam, kreisfreie Stadt, Landkreis).
-export function baumschutzRegel(lk, ort) {
+function baumschutzRegel(lk, ort) {
   const l = (lk || '').trim();
   if (istBerlin(l, ort || '')) return 'der Berliner Baumschutzverordnung (BaumSchVO)';
   if (/^(stadt |landeshauptstadt )?potsdam$/i.test(l)) return 'der Potsdamer Baumschutzverordnung (PBaumSchVO)';

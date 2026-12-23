@@ -1,7 +1,8 @@
 // Reine Rechenlogik rund um Stunden – KEINE DOM-Zugriffe.
-// Dadurch in tests/ ohne Browser prüfbar.
+// Dadurch ohne Browser prüfbar.
 
 import { MONATE, TYP_NAMEN } from '../config/konstanten.js';
+import { datumDeutsch, zweistellig } from '../core/util.js';
 
 // Statussymbol eines Eintrags: hat Stunden / nur Protokoll.
 export function statusIcon(e) {
@@ -11,17 +12,27 @@ export function statusIcon(e) {
 // Lesbarer Titel eines Eintrags (Klartext, vor dem Einsetzen in HTML escapen):
 //   „Begehung Nr. 04 · 24.11.2026“ bzw. „Weiterer Termin · 26.11.2026 – Abstimmung UNB“
 export function eintragTitel(e) {
-  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(e.datum || '');
-  const datum = d ? d[3] + '.' + d[2] + '.' + d[1] : '';
+  const datum = datumDeutsch(e.datum);
   return (TYP_NAMEN[e.typ] || e.typ || 'Eintrag') +
     (e.nummer ? ' Nr. ' + e.nummer : '') +
     (datum ? ' · ' + datum : '') +
     (e.typ === 'termin' && e.bezeichnung ? ' – ' + e.bezeichnung : '');
 }
 
+// Zahlen addieren, ohne dass Rundungsreste stehen bleiben (1,1 + 2,2 ergibt
+// im Rechner sonst 3,3000000000000003).
+export function summe(zahlen) {
+  return Math.round(zahlen.reduce((a, z) => a + (parseFloat(z) || 0), 0) * 100) / 100;
+}
+
 // Summe aller Stunden eines Eintrags.
 export function stundenSumme(e) {
-  return (e.stunden || []).reduce((a, z) => a + (parseFloat(z.std) || 0), 0);
+  return summe((e.stunden || []).map((z) => z.std));
+}
+
+// Summe aller Stunden (bzw. Tage) eines Projekts.
+export function projektSumme(p) {
+  return summe(Object.values((p && p.eintraege) || {}).map(stundenSumme));
 }
 
 // Abrechnung eines Projekts: 'stunde' (Standard) oder 'tag'.
@@ -38,9 +49,7 @@ export function einheit(p, kurz) {
 //                (Innendienst)
 //   Tagessatz:   je Begehungstag EINE Zeile mit Außen- und Innendienst
 export function stVorschlag(eintrag, abrechnung) {
-  const nr = eintrag.nummer
-    ? (String(eintrag.nummer).length < 2 ? '0' + eintrag.nummer : String(eintrag.nummer))
-    : '';
+  const nr = zweistellig(eintrag.nummer);
   const praefix = nr ? nr + '.ÖBB' : 'ÖBB';
   const vb = eintrag.typ === 'vorbegehung' ? ' + Vorbegehung' : '';
   const tage = [eintrag.datum, eintrag.datum2].filter(Boolean);
@@ -95,6 +104,14 @@ export function nachMonat(zeilen) {
     (monate[key] = monate[key] || []).push(z);
   });
   return monate;
+}
+
+// Stundenzeilen eines Projekts für die Monatsauswahl im Export: mkey =
+// Schlüssel aus nachMonat() oder 'alle'. Ergebnis wie nachMonat().
+export function zeilenFuerMonat(p, mkey) {
+  const alle = nachMonat(projektStundenzeilen(p));
+  if (!mkey || mkey === 'alle') return alle;
+  return alle[mkey] ? { [mkey]: alle[mkey] } : {};
 }
 
 // Lesbarer Monatsname aus dem Schlüssel.

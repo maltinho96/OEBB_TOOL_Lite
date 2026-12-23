@@ -8,12 +8,11 @@
 //   abweichungen: ['Baumschutz', 'Arten- und Habitatschutz: Fledermausschutz', …],
 // }
 
-import { datumDeutsch } from '../core/util.js';
+import { datumDeutsch, esc, zweistellig } from '../core/util.js';
 
 function nummerText(nr) {
-  const n = String(nr || '').trim();
-  if (!n) return '';
-  return (/^\d$/.test(n) ? '0' + n : n) + '. ';
+  const n = zweistellig(nr);
+  return n ? n + '. ' : '';
 }
 
 // "zum Bauvorhaben der Deutsche Telekom in Potsdam"
@@ -87,10 +86,6 @@ export function mailText(d) {
   }
   zeilen.push(t.kern, '', t.schluss);
   return zeilen.join('\n');
-}
-
-function esc(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 // Derselbe Text als HTML in Calibri 11 – zum Einfügen ins Mailprogramm

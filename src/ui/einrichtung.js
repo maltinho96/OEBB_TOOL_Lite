@@ -13,13 +13,11 @@
 // bzw. prüfen/ergänzen -> firmen.txt + Ordner logos.
 //   - Ordner mit fremden Dateien -> Warnung, anderen wählen (oder bewusst neu)
 
-import { esc } from '../core/util.js';
+import { esc, fehlerText } from '../core/util.js';
+import { programmBefehl as aufruf } from '../core/storage/index.js';
 import { STANDARD_FIRMEN, firmenAusText, firmaAlsZeile } from '../config/firmen.js';
 import { KENNUNG_DATEI, kennungVorlage } from '../config/grundordner.js';
 import { DB_NAME } from '../config/konstanten.js';
-
-const T = () => window.__TAURI__;
-const aufruf = (b, a) => T().core.invoke(b, a);
 
 let huelle = null;
 let gewaehlt = null;      // Pfad
@@ -49,7 +47,7 @@ async function waehlen() {
   try {
     namen = await aufruf('ordner_inhalt', { pfad });
   } catch (e) {
-    zeigen('<p>⚠️ Der Ordner lässt sich nicht lesen: ' + esc(String(e)) + '</p><button class="haupt-knopf" data-ein="waehlen">Anderen Ordner wählen</button>');
+    zeigen('<p>⚠️ Der Ordner lässt sich nicht lesen: ' + esc(fehlerText(e)) + '</p><button class="haupt-knopf" data-ein="waehlen">Anderen Ordner wählen</button>');
     return;
   }
   const sichtbar = namen.filter((n) => !/^(desktop\.ini|thumbs\.db|\.ds_store)$/i.test(n));
@@ -168,7 +166,7 @@ async function anlegen() {
     }
     await verbinden();
   } catch (e) {
-    fehlerEl.textContent = '⚠️ Speichern fehlgeschlagen: ' + String(e && e.message ? e.message : e);
+    fehlerEl.textContent = '⚠️ Speichern fehlgeschlagen: ' + fehlerText(e);
   }
 }
 

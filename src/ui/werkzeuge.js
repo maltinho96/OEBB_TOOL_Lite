@@ -5,7 +5,7 @@
 //    druck.css).
 // 'speichern' verdrahtet export/html-export.js.
 
-import { statusText } from '../core/util.js';
+import { statusText, fehlerText } from '../core/util.js';
 import { pdfDirektMoeglich, pdfSpeichern } from '../core/storage/index.js';
 import { dateinameBauen, protokollTabOderHinweis, projektStartordner } from '../export/html-export.js';
 
@@ -44,7 +44,7 @@ export async function pdfMitDialog(name, start, vorbereiten, aufraeumen) {
     });
     if (ziel) statusText('📄 PDF gespeichert: ' + ziel);
   } catch (e) {
-    alert('PDF konnte nicht gespeichert werden:\n' + (e && e.message ? e.message : e));
+    alert('PDF konnte nicht gespeichert werden:\n' + fehlerText(e));
   } finally {
     if (bereit) aufraeumen();
   }

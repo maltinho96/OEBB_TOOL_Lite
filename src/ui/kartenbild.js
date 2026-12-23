@@ -141,7 +141,6 @@ function markerZeichnen(g, c, basis) {
   });
 }
 
-// OSM-Quellenangabe unten rechts (ODbL-Pflicht).
 // Quellenangaben unten rechts: OSM (ODbL-Pflicht) plus ggf. Fachebenen –
 // so, wie sie die Karte selbst anzeigt.
 function quelleZeichnen(g, breite, hoehe, c) {

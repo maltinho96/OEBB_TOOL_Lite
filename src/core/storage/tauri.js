@@ -7,10 +7,10 @@
 // des Programms gewählt wurden (siehe „Zugriffsschutz“ in lib.rs).
 
 import { DB_NAME } from '../../config/konstanten.js';
-import { dbHolen } from '../zustand.js';
+import { projektDaten } from '../zustand.js';
 
-const T = () => window.__TAURI__;
-const aufruf = (befehl, args) => T().core.invoke(befehl, args);
+// Befehl des Programms aufrufen (siehe generate_handler in lib.rs).
+export const aufruf = (befehl, args) => window.__TAURI__.core.invoke(befehl, args);
 
 let grundOrdner = null;
 
@@ -76,8 +76,7 @@ export async function waehleProjektordner() {
   return pfad ? ordnerHandle(pfad) : null;
 }
 export async function gespeicherterProjektordner(id) {
-  const db = dbHolen();
-  const o = db && db.projekte && db.projekte[id] && db.projekte[id].ordner;
+  const o = (projektDaten(id) || {}).ordner;
   return o && o.pfad ? ordnerHandle(o.pfad) : null;
 }
 

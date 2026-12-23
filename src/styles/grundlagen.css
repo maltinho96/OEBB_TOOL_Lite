@@ -234,6 +234,8 @@ table.uebersicht th, table.uebersicht td{border:1px solid var(--rahmen); padding
 table.uebersicht th{background:var(--grau); font-size:12px;}
 table.uebersicht tr:nth-child(even) td{background:var(--grau-hell);}
 table.uebersicht td.mitte{text-align:center;}
+/* Projekte, für die die angemeldete Person hauptverantwortlich ist. */
+table.uebersicht tr.eigenes-projekt td{background:var(--gruen-hell);}
 .datei-liste{font-size:11.5px; margin:4px 0 0; padding-left:2px; list-style:none;}
 .datei-liste li{margin:2px 0; color:#444;}
 .sz-kopf{font-size:12px; line-height:1.5; margin-bottom:14px;}

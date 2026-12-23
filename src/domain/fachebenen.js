@@ -32,6 +32,17 @@ export function projektEbenen(p, db) {
   return [...standardEbenen(db).map((s) => ({ ...s, an: !!an[s.id], standard: true })), ...ebenenListe(p)];
 }
 
+// Standard-Ebene in einem Projekt an-/ausschalten.
+export function standardSchalten(p, id, an) {
+  p.standardAn = p.standardAn || {};
+  p.standardAn[id] = !!an;
+}
+
+// An/Aus-Vermerke einer Standard-Ebene aus allen Projekten entfernen.
+export function standardVergessen(db, id) {
+  Object.values(db.projekte).forEach((p) => { if (p && p.standardAn) delete p.standardAn[id]; });
+}
+
 // Eingefügten Link zerlegen (GetCapabilities-, GetMap- oder GetFeature-Link
 // oder nur die Dienst-Adresse). Gibt { typ, url, layer } oder { fehler }.
 export function dienstAusLink(text) {

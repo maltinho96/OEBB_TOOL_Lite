@@ -9,15 +9,16 @@
 import { esc, statusText, datumDeutsch } from '../core/util.js';
 import { grundordnerHolen, waehleGrundordner, gespeicherterGrundordner, istDesktop, dateiSchreiben } from '../core/storage/index.js';
 import { KENNUNG_DATEI, kennungVorlage } from '../config/grundordner.js';
-import { dbLesen } from '../core/db.js';
-import { dbSetzen, dbHolen } from '../core/zustand.js';
+import { dbLaden } from '../core/db.js';
+import { dbHolen } from '../core/zustand.js';
+import { aktuellerNutzer } from '../core/nutzer.js';
 import { logo } from '../schema/felder.js';
 import { firmenLaden } from './firma.js';
 import { haftungshinweisLaden } from './haftungshinweis.js';
 import { grundordnerPruefen, bekannterPfad, istGekennzeichnet } from './grundordnerpruefung.js';
 import { teamAnzeigen, teamInit } from './team.js';
 import { projektlistenInit } from './projektlisten.js';
-import { aktenzeichenListe, hauptAktenzeichen, verteilerListe, projektIdsSortiert, projektStatus } from '../domain/projekt.js';
+import { aktenzeichenListe, hauptAktenzeichen, verteilerListe, projektIdsSortiert, projektStatus, istHauptverantwortlich } from '../domain/projekt.js';
 import { shapefilesInit } from './shapefiles.js';
 import { reiterAnlegen } from './tabs.js';
 import {
@@ -28,7 +29,7 @@ import {
   projektStatusSetzen,
   projektLoeschenMitBestaetigung,
 } from './projektformular.js';
-import { statusIcon, eintragTitel, stundenSumme, einheit, abrechnungVon } from '../domain/stunden.js';
+import { statusIcon, eintragTitel, stundenSumme, projektSumme, summe, einheit, abrechnungVon } from '../domain/stunden.js';
 
 // ---------- HTML des Übersicht-Reiters ----------
 
@@ -171,37 +172,28 @@ ${logo()}
 async function grundordnerFestlegen() {
   // Desktop-Programm: Grundordner ist bei der Einrichtung festgelegt –
   // der Knopf versucht nur erneut zu verbinden (z. B. nach VPN-Start).
-  if (istDesktop()) { uebersichtAktualisieren(false); return; }
-  // Bereits verbunden? Dann will der Klick bewusst einen ANDEREN Ordner
-  // waehlen -> voller Dialog.
-  const bereitsVerbunden = await grundordnerHolen(false).catch(() => null);
-  if (bereitsVerbunden) {
-    const h = await waehleGrundordner(grundordnerPruefen);
-    if (!h) return;
-    statusText('Grundordner: ' + h.name);
-    uebersichtAktualisieren(false);
-    return;
-  }
+  if (istDesktop()) { uebersichtAktualisieren(); return; }
   // Nicht verbunden, aber gespeichert? Dann per Berechtigungs-Nachfrage
-  // reaktivieren (ein Klick, kein Dateidialog).
-  const gespeichert = await gespeicherterGrundordner().catch(() => null);
+  // reaktivieren (ein Klick, kein Dateidialog). Ist er schon verbunden, will
+  // der Klick bewusst einen ANDEREN Ordner -> gleich der volle Dialog.
+  const verbunden = await grundordnerHolen(false).catch(() => null);
+  const gespeichert = verbunden ? null : await gespeicherterGrundordner().catch(() => null);
   if (gespeichert) {
     const reaktiviert = await grundordnerHolen(true);
     if (reaktiviert && await grundordnerPruefen(reaktiviert)) {
       statusText('Grundordner verbunden: ' + reaktiviert.name);
-      uebersichtAktualisieren(false);
+      uebersichtAktualisieren();
       return;
     }
   }
-  // Nichts gespeichert (oder Reaktivierung fehlgeschlagen) -> voller Dialog.
   const h = await waehleGrundordner(grundordnerPruefen);
   if (!h) return;
   statusText('Grundordner: ' + h.name);
-  uebersichtAktualisieren(false);
+  uebersichtAktualisieren();
 }
 
-async function uebersichtAktualisieren(interaktiv) {
-  const ordner = await grundordnerHolen(interaktiv !== false);
+async function uebersichtAktualisieren() {
+  const ordner = await grundordnerHolen(false);
   const bereich = document.getElementById('uebersichtProjekteBereich');
   const status = document.getElementById('grundordnerStatus');
   const knopf = document.querySelector('[data-aktion="grundordner-festlegen"]');
@@ -246,8 +238,8 @@ async function uebersichtAktualisieren(interaktiv) {
   if (knopf) knopf.textContent = '📂 Anderen Grundordner wählen';
   // Desktop: kein Wechsel im Programm (nur über Neu-Installation).
   if (knopf) knopf.style.display = istDesktop() ? 'none' : '';
-  const db = await dbLesen(ordner);
-  dbSetzen(db);
+  const db = await dbLaden(false);
+  if (!db) return;
   const anzahl = Object.keys(db.projekte).length;
   statusText(anzahl + (anzahl === 1 ? ' Projekt' : ' Projekte') + ' in der Datenbank (' + ordner.name + ').');
   neuZeichnen(db);
@@ -267,7 +259,10 @@ function statusFilter() {
 
 function uebersichtRendern(db) {
   const ziel = document.getElementById('uebersichtErgebnis');
-  const ids = projektIdsSortiert(db, statusFilter());
+  // Eigene Projekte (angemeldete Person ist hauptverantwortlich) stehen oben
+  // und sind grün hinterlegt.
+  const ich = aktuellerNutzer();
+  const ids = projektIdsSortiert(db, statusFilter(), ich);
   if (!Object.keys(db.projekte).length) {
     ziel.innerHTML = '<p>Noch keine Projekte angelegt. Über „＋ Projekt anlegen“ starten.</p>';
     return;
@@ -284,8 +279,7 @@ function uebersichtRendern(db) {
   ids.forEach((pid) => {
     const p = db.projekte[pid];
     // Kopien – die Objekte im Zustand nicht verändern. Neueste zuerst.
-    const dateien = Object.keys(p.eintraege || {}).map((k) => ({ ...p.eintraege[k], datei: k }));
-    const stdSumme = dateien.reduce((s, e) => s + stundenSumme(e), 0);
+    const dateien = Object.keys(p.eintraege).map((k) => ({ ...p.eintraege[k], datei: k }));
     const liste = dateien
       .sort((a, b) => (b.datum || '').localeCompare(a.datum || ''))
       .map((d) => {
@@ -296,7 +290,7 @@ function uebersichtRendern(db) {
       })
       .join('');
 
-    html += '<tr>' +
+    html += (istHauptverantwortlich(p, ich) ? '<tr class="eigenes-projekt" title="Dein Projekt (hauptverantwortlich)">' : '<tr>') +
       '<td><details><summary>' + (esc(p.name) || '<i>ohne Namen</i>') + ' <span style="color:#777">(' + dateien.length + (dateien.length === 1 ? ' Eintrag' : ' Einträge') + ')</span></summary>' +
       (dateien.length ? '<ul class="datei-liste">' + liste + '</ul>' : '<p style="font-size:11.5px">Noch keine Einträge – im Protokoll unten „⏱ In Stunden überführen“ klicken.</p>') + '</details></td>' +
       '<td>' + esc(p.projektnummer) + '</td>' +
@@ -320,7 +314,7 @@ function uebersichtRendern(db) {
             : '') + '</div>'
         : '') + '</td>' +
       '<td class="mitte">' + statusLabel[projektStatus(p)] + '</td>' +
-      '<td class="mitte"><b>' + stdSumme + '</b> <span style="font-size:11px;color:#666">' + einheit(p, true) + '</span></td>' +
+      '<td class="mitte"><b>' + projektSumme(p) + '</b> <span style="font-size:11px;color:#666">' + einheit(p, true) + '</span></td>' +
       '<td class="kein-druck"><div class="projekt-aktionen">' +
       '<button class="ordner-knopf" data-aktion="projekt-ordner-verknuepfen" data-pid="' + esc(pid) + '" title="' +
         (p.ordner ? 'Protokollordner: ' + esc(p.ordner.pfad || p.ordner.name) + ' – klicken zum Ändern' : 'Protokollordner wählen (Startordner für „Speichern unter…“)') + '">📂' +
@@ -352,17 +346,11 @@ function startRendern(db) {
   const ids = projektIdsSortiert(db, statusFilter());
   // Protokolle und Termine zählen; Stunden und Tage getrennt summieren
   // (Projekte mit Stundensatz bzw. Tagessatz).
-  let eintraege = 0;
-  let stunden = 0;
-  let tage = 0;
-  ids.forEach((pid) => {
-    const p = db.projekte[pid];
-    Object.values(p.eintraege || {}).forEach((e) => {
-      eintraege++;
-      if (abrechnungVon(p) === 'tag') tage += stundenSumme(e);
-      else stunden += stundenSumme(e);
-    });
-  });
+  const projekte = ids.map((pid) => db.projekte[pid]);
+  const eintraege = summe(projekte.map((p) => Object.keys(p.eintraege).length));
+  const summeFuer = (art) => summe(projekte.filter((p) => abrechnungVon(p) === art).map(projektSumme));
+  const stunden = summeFuer('stunde');
+  const tage = summeFuer('tag');
 
   // Status-Aufschlüsselung: immer über ALLE Projekte, unabhängig vom
   // Anzeigen-Filter oben – so bleibt der Gesamtüberblick sichtbar.
@@ -418,16 +406,18 @@ export function uebersichtTabInit(mount) {
   uebersicht.addEventListener('click', klick);
   projekte.addEventListener('click', klick);
 
-  projekte.addEventListener('change', (e) => {
-    if (e.target.id === 'projektStatusFilter') {
-      const db = dbHolen();
-      if (db) neuZeichnen(db);
-    }
-  });
+  // Anderer Filter bzw. andere angemeldete Person („Ich bin“): neu zeichnen.
+  const wechsel = (e) => {
+    if (!['projektStatusFilter', 'nutzerAuswahl'].includes(e.target.id)) return;
+    const db = dbHolen();
+    if (db) neuZeichnen(db);
+  };
+  uebersicht.addEventListener('change', wechsel);
+  projekte.addEventListener('change', wechsel);
 }
 
 // Wird beim Wechsel auf den Übersicht- oder Projekte-Reiter aufgerufen
-// (siehe ui/tabs.js tabWechselHook) und beim ersten Laden der App.
+// (siehe ui/tabs.js tabWechselHook), auch beim ersten Laden der App.
 export function uebersichtBeiAnzeigeAktualisieren(id) {
-  if (id === 'tab-uebersicht' || id === 'tab-projekte') uebersichtAktualisieren(false);
+  if (id === 'tab-uebersicht' || id === 'tab-projekte') uebersichtAktualisieren();
 }

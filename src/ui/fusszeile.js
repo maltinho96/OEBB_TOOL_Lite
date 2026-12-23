@@ -12,13 +12,11 @@
 // neu geschrieben (Eingabe in Datum/Auftraggeber, Reiterwechsel, Firma).
 
 import { PROTOKOLL_TABS } from '../config/konstanten.js';
-import { datumDeutsch, aktiverTab } from '../core/util.js';
+import { datumDeutsch, heuteIso, aktiverTab } from '../core/util.js';
 
 // Datum des Protokolls, sonst heute.
 function fussDatum(iso) {
-  if (datumDeutsch(iso)) return datumDeutsch(iso);
-  const d = new Date();
-  return datumDeutsch(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
+  return datumDeutsch(iso) || datumDeutsch(heuteIso());
 }
 
 function daten(tab) {

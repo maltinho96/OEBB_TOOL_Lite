@@ -15,12 +15,11 @@
 // tab.dataset.projektSync = zuletzt übernommene Auswahl der Leiste – so wird
 // ein Protokoll nur dann neu befüllt, wenn oben wirklich gewechselt wurde.
 
-import { dbHolen, projektAktiv, projektAktivSetzen } from '../core/zustand.js';
+import { dbHolen, projektAktiv, projektAktivSetzen, projektDaten } from '../core/zustand.js';
 import { anlassAktualisieren } from './anlass.js';
-import { esc, projektOptionen } from '../core/util.js';
+import { esc, projektOptionen, aktiverTab } from '../core/util.js';
 import { karteAktualisieren } from './fotokarte.js';
 import { aktenzeichenListe, hauptAktenzeichen, verteilerListe, projektIdsSortiert } from '../domain/projekt.js';
-
 import { PROTOKOLL_TABS } from '../config/konstanten.js';
 
 const kopfSelect = () => document.getElementById('kopfProjekt');
@@ -31,13 +30,13 @@ function kopfFuellen() {
   const sel = kopfSelect();
   if (!sel) return;
   const db = dbHolen();
-  const ids = db && db.projekte ? projektIdsSortiert(db) : [];
   if (!db) {
     sel.innerHTML = '<option value="">– Projekte noch nicht geladen –</option>';
     sel.disabled = true;
     sel.title = 'Erst in der Übersicht den Grundordner verbinden.';
     return;
   }
+  const ids = projektIdsSortiert(db);
   if (!ids.length) {
     sel.innerHTML = '<option value="">– noch keine Projekte –</option>';
     sel.disabled = true;
@@ -49,7 +48,7 @@ function kopfFuellen() {
   sel.title = 'Projekt für Protokolle, Karte und Stunden';
   sel.innerHTML = '<option value="">– Projekt wählen –</option>' + projektOptionen(db, ids, true);
   // Gelöschtes Projekt nicht weiter "gewählt" lassen.
-  if (projektAktiv() && !db.projekte[projektAktiv()]) projektAktivSetzen('');
+  if (!projektDaten(projektAktiv())) projektAktivSetzen('');
   sel.value = projektAktiv();
 }
 
@@ -66,16 +65,16 @@ function feldSetzen(tab, selektor, wert, nurWennLeer) {
 function projektUebernehmen(tab, pid) {
   tab.dataset.projektId = pid || '';
   tab.dataset.projektSync = pid || '';
-  const db = dbHolen();
-  const p = pid && db && db.projekte ? db.projekte[pid] : null;
+  const p = projektDaten(pid);
   if (p) {
+    const infos = p.infos || {};
     feldSetzen(tab, '[data-feld="projekt"]', p.name);
     feldSetzen(tab, '[data-feld="projektnummer"]', p.projektnummer);
-    feldSetzen(tab, '[data-feld="auftraggeber-fuss"]', p.infos && p.infos.auftraggeber, true);
+    feldSetzen(tab, '[data-feld="auftraggeber-fuss"]', infos.auftraggeber, true);
     feldSetzen(tab, '[data-feld="ort"]', p.ort, true);
-    feldSetzen(tab, '[data-feld="baufirma"]', p.infos && p.infos.baufirma, true);
-    feldSetzen(tab, '[data-feld="tiefbaufirma"]', p.infos && p.infos.baufirma, true);
-    feldSetzen(tab, '[data-feld="landkreis"]', p.infos && p.infos.landkreis, true);
+    feldSetzen(tab, '[data-feld="baufirma"]', infos.baufirma, true);
+    feldSetzen(tab, '[data-feld="tiefbaufirma"]', infos.baufirma, true);
+    feldSetzen(tab, '[data-feld="landkreis"]', infos.landkreis, true);
     feldSetzen(tab, '[data-feld="aktenzeichen"]', hauptAktenzeichen(p), true);
     feldSetzen(tab, '[data-feld="adressiert"]', adressaten(p), true);
   }
@@ -84,9 +83,7 @@ function projektUebernehmen(tab, pid) {
 
 // Aktenzeichen-Auswahl, Anlass-Text und Karten zum Projekt des Protokolls.
 function anzeigenAuffrischen(tab) {
-  const db = dbHolen();
-  const pid = tab.dataset.projektId;
-  azAuswahl(tab, pid && db && db.projekte ? db.projekte[pid] : null);
+  azAuswahl(tab, projektDaten(tab.dataset.projektId));
   anlassAktualisieren(tab);
   karteAktualisieren(tab);
 }
@@ -134,8 +131,7 @@ function protokollAngleichen(tab) {
 // Ohne (bekanntes) Projekt bleibt die Auswahl oben, das Protokoll wird aber
 // nicht damit überschrieben.
 export function protokollProjektGeladen(tab, pid) {
-  const db = dbHolen();
-  const bekannt = pid && (!db || !db.projekte || db.projekte[pid]);
+  const bekannt = pid && (!dbHolen() || projektDaten(pid));
   tab.dataset.projektId = bekannt ? pid : '';
   tab.dataset.projektSync = bekannt ? pid : projektAktiv();
   if (bekannt) projektAktivSetzen(pid);
@@ -157,7 +153,7 @@ export function projektwahlInit() {
   document.addEventListener('db-gesetzt', kopfFuellen);
   document.addEventListener('projekt-gewechselt', () => {
     if (sel && sel.value !== projektAktiv()) sel.value = projektAktiv();
-    const offen = document.querySelector('.tab.aktiv');
+    const offen = aktiverTab();
     if (offen && PROTOKOLL_TABS.includes(offen.id)) protokollAngleichen(offen);
   });
 }

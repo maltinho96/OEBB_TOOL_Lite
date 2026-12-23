@@ -16,6 +16,24 @@ export function datumDeutsch(iso) {
   return m ? m[3] + '.' + m[2] + '.' + m[1] : '';
 }
 
+// Heutiges Datum (Ortszeit) als "JJJJ-MM-TT" – toISOString wäre UTC und kurz
+// nach Mitternacht noch "gestern".
+export function heuteIso() {
+  const h = new Date();
+  return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0');
+}
+
+// Einstellige Protokollnummern zweistellig: "6" -> "06".
+export function zweistellig(nr) {
+  const n = String(nr || '').trim();
+  return /^\d$/.test(n) ? '0' + n : n;
+}
+
+// Lesbarer Text eines Fehlers (Error-Objekt oder Text aus dem Programm).
+export function fehlerText(e) {
+  return String((e && e.message) || e || 'unbekannter Fehler');
+}
+
 // <option>-Liste für Projekt-Auswahlfelder (ids in gewünschter Reihenfolge).
 // mitNummer: Projektnummer in Klammern anhängen.
 export function projektOptionen(db, ids, mitNummer) {
@@ -30,6 +48,11 @@ export function projektOptionen(db, ids, mitNummer) {
 export function feldWert(tab, name) {
   const el = tab && tab.querySelector('[data-feld="' + name + '"]');
   return el ? (el.value || '').trim() : '';
+}
+
+// Protokolltyp eines Reiters: "tab-vorbegehung" -> "vorbegehung".
+export function protokollTyp(tab) {
+  return tab.id.replace('tab-', '');
 }
 
 // Der gerade sichtbare Reiter (genau einer hat .tab.aktiv).

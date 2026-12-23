@@ -1,10 +1,17 @@
 // Lesen, Schreiben und Migrieren der gemeinsamen oebb_datenbank.json.
 // Die eigentliche Datei-IO liegt im Speicher-Backend; hier nur die
 // JSON-Struktur, Migration und die Aenderungs-Transaktion. KEIN DOM
-// (bis auf die statusText-Meldung beim Warten auf eine fremde Sperre).
+// (bis auf Status- und Fehlermeldungen).
+//
+// Die Oberfläche benutzt nur zwei Funktionen:
+//   dbLaden(interaktiv)    – Datenbank einlesen und als aktuellen Stand setzen
+//   dbSpeichern(aenderung) – ändern, schreiben und als aktuellen Stand setzen
 
-import { leseDbText, schreibeDbText, dateiLesen, dateiSchreiben, dateiLoeschen, unterordnerHolen } from './storage/index.js';
-import { statusText } from './util.js';
+import {
+  leseDbText, schreibeDbText, dateiLesen, dateiSchreiben, dateiLoeschen, unterordnerHolen, grundordnerHolen,
+} from './storage/index.js';
+import { dbSetzen } from './zustand.js';
+import { statusText, heuteIso, fehlerText } from './util.js';
 import {
   LOCK_NAME,
   LOCK_VERWAIST_MS,
@@ -68,11 +75,17 @@ async function lockFreigeben(ordner, stempel) {
 // Fehler beim Lesen der Datenbank: einmal deutlich melden (nicht bei
 // jedem Neuzeichnen erneut) und weiterwerfen – es wird dann NICHTS
 // geschrieben, damit eine unlesbare Datei nie durch eine leere ersetzt wird.
+// fehler.gemeldet: Die Meldung wurde gerade schon angezeigt.
 let letzteMeldung = '';
 function lesefehler(text) {
+  const fehler = new Error(text);
   statusText('⚠️ ' + text);
-  if (letzteMeldung !== text) { letzteMeldung = text; alert('⚠️ ' + text); }
-  return new Error(text);
+  if (letzteMeldung !== text) {
+    letzteMeldung = text;
+    fehler.gemeldet = true;
+    alert('⚠️ ' + text);
+  }
+  return fehler;
 }
 
 // Rohtext -> geparste, migrierte DB-Struktur (immer mit .projekte).
@@ -123,13 +136,13 @@ async function textLesen(ordner) {
   try {
     return await leseDbText(ordner);
   } catch (e) {
-    throw lesefehler('Die Datenbank konnte nicht gelesen werden (' + (e && e.message ? e.message : e) +
+    throw lesefehler('Die Datenbank konnte nicht gelesen werden (' + fehlerText(e) +
       '). Netzlaufwerk / VPN verbunden? Es wurde nichts gespeichert.');
   }
 }
 
 // DB aus dem Grundordner lesen (oder leere Struktur, wenn es noch keine gibt).
-export async function dbLesen(ordner) {
+async function dbLesen(ordner) {
   const db = dbAusText(await textLesen(ordner));
   letzteMeldung = '';
   return db;
@@ -144,22 +157,12 @@ async function dbSchreiben(ordner, db) {
 // Schreiben eines Tages den Stand sichern. So gibt es immer die letzten
 // sieben Tage zum Zurückholen, ohne dass sich Dateien ansammeln.
 const WOCHENTAGE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-// Heutiges Datum (Ortszeit) als "JJJJ-MM-TT".
-function heuteIso() {
-  const h = new Date();
-  return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0');
-}
 async function tagesSicherung(backupOrdner, db) {
-  try {
-    const heute = new Date();
-    const datum = heuteIso();
-    const name = 'oebb_tag-' + WOCHENTAGE[heute.getDay()] + '.json';
-    const vorhanden = await dateiLesen(backupOrdner, name);
-    if (vorhanden && vorhanden.includes('"_gesichert": "' + datum + '"')) return;
-    await dateiSchreiben(backupOrdner, name, JSON.stringify({ _gesichert: datum, ...db }, null, 1));
-  } catch {
-    // unkritisch
-  }
+  const datum = heuteIso();
+  const name = 'oebb_tag-' + WOCHENTAGE[new Date().getDay()] + '.json';
+  const vorhanden = await dateiLesen(backupOrdner, name);
+  if (vorhanden && vorhanden.includes('"_gesichert": "' + datum + '"')) return;
+  await dateiSchreiben(backupOrdner, name, JSON.stringify({ _gesichert: datum, ...db }, null, 1));
 }
 
 // Gibt es Sicherungen, obwohl die Datenbank fehlt? Dann wurde sie gelöscht
@@ -178,29 +181,37 @@ async function datenbankVerschwunden(ordner) {
 // Monatliche Sicherung: legt beim ersten Schreiben eines Monats eine Kopie
 // des aktuellen Datenbank-Stands unter backups/oebb_JJJJ-MM.json an. Existiert
 // die Datei fuer den laufenden Monat schon, passiert nichts (nur EIN
-// Schnappschuss pro Monat, der den Monatsanfangs-Stand festhaelt). Fehler
-// beim Sichern sind unkritisch und duerfen das eigentliche Speichern nie
-// blockieren – deshalb komplett in try/catch.
+// Schnappschuss pro Monat, der den Monatsanfangs-Stand festhaelt).
 async function monatsSicherung(backupOrdner, db) {
+  const name = 'oebb_' + heuteIso().slice(0, 7) + '.json';
+  if ((await dateiLesen(backupOrdner, name)) != null) return;
+  await dateiSchreiben(backupOrdner, name, JSON.stringify(db, null, 1));
+}
+
+// Beide Sicherungen – nur beim ersten Speichern des Tages in dieser Sitzung
+// (danach sind sie sicher vorhanden; das spart auf dem Netzlaufwerk bei jedem
+// Speichern zwei große Lesezugriffe). Fehler sind unkritisch und duerfen das
+// eigentliche Speichern nie blockieren.
+let gesichertFuer = '';
+async function sichern(ordner, db) {
+  const heute = heuteIso() + '|' + (ordner.pfad || ordner.name);
+  if (gesichertFuer === heute) return;
   try {
-    const name = 'oebb_' + heuteIso().slice(0, 7) + '.json';
-    // Schon vorhanden? Dann nicht ueberschreiben (Monatsanfangs-Stand halten).
-    const vorhanden = await dateiLesen(backupOrdner, name);
-    if (vorhanden != null) return;
-    await dateiSchreiben(backupOrdner, name, JSON.stringify(db, null, 1));
+    const backupOrdner = await unterordnerHolen(ordner, 'backups');
+    if (!backupOrdner) return;
+    await tagesSicherung(backupOrdner, db);
+    await monatsSicherung(backupOrdner, db);
+    gesichertFuer = heute;
   } catch {
-    // Sicherung fehlgeschlagen (z. B. keine Schreibrechte im Unterordner) -
-    // das eigentliche Speichern laeuft trotzdem weiter.
+    // z. B. keine Schreibrechte im Unterordner – beim naechsten Speichern erneut
   }
 }
 
-// Aenderungs-Transaktion: Sperre erwerben -> lesen -> (ggf. Monatssicherung)
+// Aenderungs-Transaktion: Sperre erwerben -> lesen -> (ggf. sichern)
 // -> aenderung(db) anwenden -> schreiben -> Sperre freigeben. Die Sperre
 // stellt sicher, dass niemand anderes zwischen Lesen und Schreiben dieselbe
-// Datei veraendert (siehe lockErwerben). Gibt die geaenderte DB zurueck; das
-// Neu-Zeichnen der Oberflaeche ist bewusst NICHT hier, sondern Sache der
-// aufrufenden UI-Schicht.
-export async function dbAendern(ordner, aenderung) {
+// Datei veraendert (siehe lockErwerben). Gibt die geaenderte DB zurueck.
+async function dbAendern(ordner, aenderung) {
   const stempel = await lockErwerben(ordner);
   try {
     const text = await textLesen(ordner);
@@ -209,17 +220,47 @@ export async function dbAendern(ordner, aenderung) {
         'Bitte die letzte Sicherung aus „backups“ als oebb_datenbank.json zurückkopieren – es wurde nichts gespeichert.');
     }
     const db = dbAusText(text);
-    // Vor der Aenderung sichern: täglich (7 Tage rollierend) und monatlich.
-    const backupOrdner = await unterordnerHolen(ordner, 'backups').catch(() => null);
-    if (backupOrdner) {
-      await tagesSicherung(backupOrdner, db);
-      await monatsSicherung(backupOrdner, db);
-    }
+    await sichern(ordner, db);
     await aenderung(db);
     await dbSchreiben(ordner, db);
     letzteMeldung = '';
     return db;
   } finally {
     await lockFreigeben(ordner, stempel);
+  }
+}
+
+// ---------- Für die Oberfläche ----------
+
+// Gemeinsame Datenbank einlesen und als aktuellen Stand setzen
+// (core/zustand.js). interaktiv: im Browser darf nach der Ordnerfreigabe
+// gefragt werden. null = kein Grundordner verbunden. Lesefehler sind bereits
+// gemeldet und werden weitergeworfen.
+export async function dbLaden(interaktiv) {
+  const ordner = await grundordnerHolen(interaktiv);
+  if (!ordner) return null;
+  const db = await dbLesen(ordner);
+  dbSetzen(db);
+  return db;
+}
+
+// Datenbank ändern: aenderung(db) bekommt den frisch gelesenen Stand. Gibt
+// die gespeicherte Datenbank zurück – oder null, wenn NICHT gespeichert wurde
+// (kein Grundordner, Netzlaufwerk weg …); das ist dann schon gemeldet, und
+// die aufrufende Stelle lässt ihre Eingaben stehen. Mehrere Änderungen kurz
+// nacheinander laufen der Reihe nach, statt gegenseitig auf die Sperre zu warten.
+let letzteAenderung = Promise.resolve();
+export async function dbSpeichern(aenderung) {
+  const ordner = await grundordnerHolen(true);
+  if (!ordner) { statusText('Bitte zuerst den Grundordner festlegen.'); return null; }
+  const lauf = letzteAenderung.then(() => dbAendern(ordner, aenderung));
+  letzteAenderung = lauf.catch(() => {});
+  try {
+    const db = await lauf;
+    dbSetzen(db);
+    return db;
+  } catch (e) {
+    if (!e.gemeldet) alert('⚠️ Es wurde NICHT gespeichert:\n' + fehlerText(e) + '\n\nNetzlaufwerk / VPN verbunden?');
+    return null;
   }
 }

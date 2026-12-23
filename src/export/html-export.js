@@ -1,9 +1,7 @@
 // "Speichern unter…": exportiert den aktiven Protokoll-Reiter als
 // eigenständige HTML-Datei (Speicherdialog, mit Download-Fallback für
-// Firefox). Originalgetreu in der Logik (Zustand sichern, Dateiname
-// bauen, Metadaten aktualisieren); die Serialisierung selbst nutzt
-// export/html-vorlage.js statt document.documentElement.outerHTML, weil
-// die modulare App kein monolithisches Dokument mehr ist (siehe dort).
+// Firefox): Zustand sichern, Dateiname bauen, Metadaten einbetten. Das
+// fertige Dokument baut export/html-vorlage.js.
 
 import { baueMeta, metaSerialisieren } from '../core/meta.js';
 import { htmlVorlage } from './html-vorlage.js';
@@ -12,15 +10,13 @@ import { PROTOKOLL_TABS } from '../config/konstanten.js';
 import { druckbilderJetzt } from '../ui/kartenbild.js';
 import { fussStilText } from '../ui/fusszeile.js';
 import { aktuelleFirma } from '../ui/firma.js';
-import { feldWert, aktiverTab } from '../core/util.js';
+import { feldWert, aktiverTab, protokollTyp, heuteIso, datumDeutsch, zweistellig, fehlerText } from '../core/util.js';
 import { gespeicherterProjektordner, istDesktop, speichernUnter } from '../core/storage/index.js';
 import { zusatzdatumAufraeumen } from '../ui/zusatzdatum.js';
 import { istAndroidApp, androidSpeichern } from '../core/android.js';
 
 // Live-Werte (Inputs/Textareas/Checkboxen/Selects) als Attribute im DOM
 // festschreiben, damit sie beim outerHTML-Export erhalten bleiben.
-// Nur innerhalb des zu exportierenden Tabs nötig – hier wie im Original
-// leicht großzügiger über das ganze Dokument, das schadet nicht.
 function zustandSichern(scope) {
   scope.querySelectorAll('input[type=text],input[type=date],input[type=tel],input[type=email]').forEach((i) => {
     i.setAttribute('value', i.value);
@@ -40,26 +36,19 @@ function zustandSichern(scope) {
 
 // Vorschlagsdateiname (für "Speichern unter…" und als PDF-Name beim Drucken):
 //   JJMMTT_NN.ÖBB_Protokoll_Ort      z. B. 260930_06.ÖBB_Protokoll_Potsdam_Westliche_Vorstadt
-// Datum = heutiger Tag (Tag der Erstellung), NN = Protokollnummer, Ort aus
-// dem Protokoll; Leerzeichen werden zu Unterstrichen.
+// Datum = Vor-Ort-Termin (Feld "Datum"), nur wenn es fehlt: heute.
+// NN = Protokollnummer, Ort aus dem Protokoll; Leerzeichen werden zu
+// Unterstrichen.
 export function dateinameBauen(tab) {
   const feld = (name) => feldWert(tab, name);
   function sauber(text) {
     return text.replace(/[\\/:*?"<>|]+/g, '').trim().replace(/\s+/g, '_');
   }
-  // Datum des Vor-Ort-Termins (Feld "Datum" im Protokoll), nicht das
-  // Erstellungsdatum. Nur wenn es fehlt: heute (Ortszeit – toISOString wäre
-  // UTC und kurz nach Mitternacht noch "gestern").
-  const termin = /^(\d{4})-(\d{2})-(\d{2})$/.exec(feld('datum') || '');
-  const h = new Date();
-  const datum = termin
-    ? termin[1].slice(2) + termin[2] + termin[3]
-    : String(h.getFullYear()).slice(2) + String(h.getMonth() + 1).padStart(2, '0') + String(h.getDate()).padStart(2, '0');
-  // Einstellige Nummern zweistellig: 6 -> 06.
-  const roh = sauber(feld('nummer'));
-  const nr = /^\d$/.test(roh) ? '0' + roh : roh;
+  const termin = datumDeutsch(feld('datum')) ? feld('datum') : heuteIso();
+  const datum = termin.slice(2).replace(/-/g, ''); // JJMMTT
+  const nr = zweistellig(sauber(feld('nummer')));
   const ort = sauber(feld('ort')) || 'Ort';
-  const typ = tab.id.replace('tab-', '');
+  const typ = protokollTyp(tab);
 
   if (typ === 'protokoll') return datum + '_' + (nr || 'XX') + '.ÖBB_Protokoll_' + ort + '.html';
   if (typ === 'vorbegehung') return datum + (nr ? '_' + nr + '.' : '_') + 'ÖBB_Vorbegehungsprotokoll_' + ort + '.html';
@@ -75,7 +64,7 @@ export function dateinameBauen(tab) {
 function metaAusTab(tab) {
   const feld = (name) => feldWert(tab, name);
   return baueMeta({
-    typ: tab.id.replace('tab-', ''),
+    typ: protokollTyp(tab),
     firma: aktuelleFirma().name,
     nummer: feld('nummer'),
     projekt: feld('projekt'),
@@ -103,14 +92,13 @@ export async function protokollInhalt(tab, entwurf) {
   const metaScriptTag =
     '<script type="application/json" id="protokollMeta">' + metaSerialisieren(meta) + '</script>';
 
-  const inhalt = htmlVorlage({
+  return htmlVorlage({
     firmenFarbe: aktuelleFirma().farbe,
     titel: meta.projekt || meta.typ,
     bodyHtml: kopie.outerHTML,
     metaScriptTag,
     fussCss: fussStilText(),
   });
-  return inhalt;
 }
 
 // Aktiver Protokoll-Reiter oder null (mit Hinweis).
@@ -146,7 +134,7 @@ async function alsHtmlSpeichern() {
         gespeichertMelden(tab);
       }
     } catch (e) {
-      alert('Speichern fehlgeschlagen:\n' + (e && e.message ? e.message : e));
+      alert('Speichern fehlgeschlagen:\n' + fehlerText(e));
     }
     return;
   }

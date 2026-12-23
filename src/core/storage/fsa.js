@@ -6,6 +6,7 @@
 // Hinweis: Die Ordner-Funktionen brauchen Chromium/Chrome/Edge.
 
 import { DB_NAME } from '../../config/konstanten.js';
+import { alsDataUrl } from '../bilder.js';
 
 // ---------- IndexedDB fuer die Ordner-Handles ----------
 function idbOeffnen() {
@@ -117,13 +118,7 @@ export async function gespeicherterProjektordner(id) {
 // ---------- Beliebige Textdatei im Ordner lesen/schreiben/loeschen ----------
 // Generische Basis fuer DB-Datei UND Lock-Datei (core/db.js).
 export async function dateiLesen(ordner, name) {
-  try {
-    const fh = await ordner.getFileHandle(name);
-    const f = await fh.getFile();
-    return await f.text();
-  } catch {
-    return null; // fehlt
-  }
+  return dateiLesenStreng(ordner, name).catch(() => null);
 }
 // Wie dateiLesen, aber nur „gibt es nicht“ ergibt null – jeder andere
 // Fehler (keine Berechtigung, Netzlaufwerk weg) wird geworfen. Für die
@@ -136,20 +131,13 @@ async function dateiLesenStreng(ordner, name) {
     if (e && (e.name === 'NotFoundError' || e.name === 'TypeMismatchError')) return null;
     throw e;
   }
-  const f = await fh.getFile();
-  return await f.text();
+  return (await fh.getFile()).text();
 }
 // Bilddatei (z. B. Firmenlogo) als data:-URL lesen; null, wenn sie fehlt.
 export async function dateiAlsDataUrl(ordner, name) {
   try {
     const fh = await ordner.getFileHandle(name);
-    const f = await fh.getFile();
-    return await new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(r.result);
-      r.onerror = reject;
-      r.readAsDataURL(f);
-    });
+    return await alsDataUrl(await fh.getFile());
   } catch {
     return null; // fehlt
   }

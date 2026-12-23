@@ -1,8 +1,8 @@
-// Reiter-Umschaltung. Originalgetreu aus tabZeigen()/protokolleZeigen()
-// portiert – hier die einzige Stelle, die direkt auf .tab/.tab-knopf/
+// Reiter-Umschaltung – die einzige Stelle, die direkt auf .tab/.tab-knopf/
 // .sub-knopf/#unterleiste zugreift.
 
 import { PROTOKOLL_TABS } from '../config/konstanten.js';
+import { aktiverTab } from '../core/util.js';
 
 // Neuen Reiter (<section class="tab">) in den Mount-Punkt hängen.
 export function reiterAnlegen(mount, id, html, aktiv) {
@@ -14,15 +14,9 @@ export function reiterAnlegen(mount, id, html, aktiv) {
   return section;
 }
 
-// Merkt sich den zuletzt gezeigten Protokoll-Reiter, damit der
-// "📄 Protokolle"-Knopf dorthin zurueckspringt.
-let letzterProtokollTab = 'tab-protokoll';
-
 // Hooks, die bei jedem Reiterwechsel aufgerufen werden (id als Argument).
-// Ersetzt das _tabZeigenAlt-Wrapper-Pattern des Originals: statt tabZeigen
-// global zu ueberschreiben, registrieren sich ui/karte.js, ui/stundentabelle.js
-// und ui/dashboard.js hier, um bei Bedarf nachzuladen (z. B. Karte beim
-// Oeffnen des Karten-Reiters aktualisieren).
+// So laden z. B. Karte, Stunden und Projekte beim Oeffnen ihres Reiters nach
+// (Registrierung in main.js).
 const wechselHooks = [];
 export function tabWechselHook(fn) {
   wechselHooks.push(fn);
@@ -48,8 +42,6 @@ export function tabZeigen(id) {
   const pw = document.getElementById('protokollWerkzeuge');
   if (pw) pw.style.display = istProt ? 'flex' : 'none';
 
-  if (istProt) letzterProtokollTab = id;
-
   document.querySelectorAll('.sub-knopf').forEach((b) => {
     b.classList.toggle('aktiv', b.dataset.tab === id);
   });
@@ -62,21 +54,13 @@ export function tabZeigen(id) {
 // Den gerade offenen Reiter mit frischen Daten neu zeichnen (für den
 // zentralen Aktualisieren-Knopf, ui/aktualisieren.js) – ohne zu scrollen.
 export function aktivenReiterNeuZeigen() {
-  const aktiv = document.querySelector('.tab.aktiv');
+  const aktiv = aktiverTab();
   if (aktiv) wechselHooks.forEach((fn) => fn(aktiv.id));
 }
 
-// Springt zum zuletzt aktiven Protokoll-Reiter (Knopf "📄 Protokolle").
-function protokolleZeigen() {
-  tabZeigen(letzterProtokollTab);
-}
-
-// Verdrahtet alle [data-tab]-Knoepfe (Haupt- und Unterleiste) sowie den
-// "📄 Protokolle"-Knopf per Klassenselektor auf tabZeigen/protokolleZeigen.
+// Verdrahtet alle [data-tab]-Knoepfe (Haupt- und Unterleiste).
 export function tabsInit() {
   document.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => tabZeigen(btn.dataset.tab));
   });
-  const kp = document.getElementById('knopfProtokolle');
-  if (kp) kp.addEventListener('click', protokolleZeigen);
 }

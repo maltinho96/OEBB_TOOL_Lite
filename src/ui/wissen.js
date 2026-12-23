@@ -6,6 +6,7 @@
 
 import { esc } from '../core/util.js';
 import { logo } from '../schema/felder.js';
+import { reiterAnlegen } from './tabs.js';
 import { WISSEN, WISSEN_STAND } from '../config/wissen.js';
 
 let offen = null; // id des aufgeklappten Themas
@@ -58,10 +59,7 @@ function zeigen() {
 }
 
 export function wissenTabInit(mount) {
-  const section = document.createElement('section');
-  section.className = 'tab';
-  section.id = 'tab-wissen';
-  section.innerHTML = `
+  const section = reiterAnlegen(mount, 'tab-wissen', `
 ${logo()}
 <h1>Grundlagen</h1>
 <p style="margin-top:2px; color:#555">Normen, Gesetze und Praxis rund um die ökologische Baubegleitung – nach Themen.
@@ -71,8 +69,7 @@ Thema anklicken zum Aufklappen.</p>
 <div id="wkInhalt"></div>
 <p class="wk-fuss">Kurzüberblick, Stand ${WISSEN_STAND}, ohne Gewähr. Maßgeblich sind der Originaltext der Norm bzw. des Gesetzes
 und die Auflagen im jeweiligen Bescheid. DIN-Normen sind kostenpflichtig (DIN Media); verlinkt ist nur, wo es eine
-Erläuterung oder den amtlichen Text frei gibt. Inhalte pflegen: <code>src/config/wissen.js</code>.</p>`;
-  mount.appendChild(section);
+Erläuterung oder den amtlichen Text frei gibt. Inhalte pflegen: <code>src/config/wissen.js</code>.</p>`);
 
   section.addEventListener('click', (e) => {
     const k = e.target.closest('[data-wissen]');

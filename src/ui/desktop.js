@@ -1,9 +1,9 @@
 // Nur im Desktop-Programm (Tauri):
 //  - externe Links und mailto: im Standardprogramm öffnen (Browser, Outlook)
 //  - beim Start auf GitHub nach einer neuen Version suchen und anbieten
-//  - Versionsnummer in der Statuszeile
 
-import { istDesktop } from '../core/storage/index.js';
+import { istDesktop, programmBefehl } from '../core/storage/index.js';
+import { fehlerText } from '../core/util.js';
 import { einrichtungPruefen } from './einrichtung.js';
 import { istAndroidApp, androidDruckEinrichten } from '../core/android.js';
 
@@ -23,28 +23,27 @@ async function updateAusfuehren(installieren) {
     await installieren();
     await window.__TAURI__.process.relaunch();
   } catch (e) {
-    alert('Update fehlgeschlagen:\n' + (e && e.message ? e.message : e));
+    alert('Update fehlgeschlagen:\n' + fehlerText(e));
   }
 }
 
 // Portable Windows-Version (ohne Installer, keine Admin-Rechte): das
 // Programm tauscht seine .exe selbst aus (siehe lib.rs).
 async function portabelUpdate() {
-  const aufruf = window.__TAURI__.core.invoke;
   let u;
   try {
-    u = await aufruf('portabel_pruefen');
+    u = await programmBefehl('portabel_pruefen');
   } catch {
     return; // offline o. ä.
   }
-  if (u && updateFrage(u.version, u.notizen)) await updateAusfuehren(() => aufruf('portabel_installieren'));
+  if (u && updateFrage(u.version, u.notizen)) await updateAusfuehren(() => programmBefehl('portabel_installieren'));
 }
 
 async function nachUpdateSuchen() {
   const u = window.__TAURI__.updater;
   // Ubuntu: Updates kommen über apt (sudo apt upgrade), nicht über das Programm.
   if (!u || /linux/i.test(navigator.userAgent)) return;
-  if (await window.__TAURI__.core.invoke('ist_portabel').catch(() => false)) return portabelUpdate();
+  if (await programmBefehl('ist_portabel').catch(() => false)) return portabelUpdate();
   let update;
   try {
     update = await u.check();

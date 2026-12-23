@@ -101,10 +101,9 @@ function start() {
   xlsxExportInit();
 
   // Startansicht: Übersicht ist bereits .tab.aktiv im HTML; tabZeigen()
-  // synchronisiert einmalig den Rest (Werkzeugleiste etc.), damit der
-  // Zustand von Anfang an korrekt ist, nicht erst nach dem ersten Klick.
+  // synchronisiert einmalig den Rest (Werkzeugleiste etc.) und lädt über die
+  // Hooks oben die Datenbank.
   tabZeigen('tab-uebersicht');
-  uebersichtBeiAnzeigeAktualisieren('tab-uebersicht');
 }
 
 if (document.readyState === 'loading') {

@@ -33,10 +33,8 @@ function logosEinsetzen() {
   adresseVorbelegen();
 }
 
-// Wählt die Firma Nr. i: Farbe, Logo, Auswahlfeld und Seitentitel (der
-// Browser zeigt den Titel als Fenster-/Tab-Namen).
 // „Straße Nr., PLZ Ort“ -> { strasse, plz }
-export function adresseZerlegen(adresse) {
+function adresseZerlegen(adresse) {
   const a = String(adresse || '').trim();
   const plz = (/\b(\d{5})\b/.exec(a) || [])[1] || '';
   const strasse = a.split(/\s*,\s*/).filter((t) => t && !/\b\d{5}\b/.test(t))[0] || '';
@@ -57,6 +55,8 @@ function adresseVorbelegen() {
   });
 }
 
+// Wählt die Firma Nr. i: Farbe, Logo, Auswahlfeld und Seitentitel (der
+// Browser zeigt den Titel als Fenster-/Tab-Namen).
 function firmaSetzen(i) {
   aktuell = Math.max(0, Math.min(firmen.length - 1, Number(i) || 0));
   const f = aktuelleFirma();

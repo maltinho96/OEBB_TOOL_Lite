@@ -1,6 +1,6 @@
 // Fachdaten-Ebenen (WMS/WFS) auf Leaflet-Karten zeigen.
 //
-// fachebenenAnwenden(karte, ebenen) setzt die eingeschalteten Ebenen eines
+// fachebenenAnwenden(karte, projekt) setzt die eingeschalteten Ebenen eines
 // Projekts auf eine Karte (vorherige werden entfernt). Jede Ebene erscheint
 // erst ab ihrer Zoomstufe (minZoom), damit die Dienste nicht riesige
 // Ausschnitte laden müssen.
@@ -14,7 +14,7 @@
 
 import L from 'leaflet';
 import {
-  getFeatureUrl, GEOJSON_FORMATE, achsenPruefen, projektEbenen, WFS_SEITE, WFS_HOECHSTENS, 
+  getFeatureUrl, GEOJSON_FORMATE, achsenPruefen, projektEbenen, WFS_SEITE, WFS_HOECHSTENS,
 } from '../domain/fachebenen.js';
 import { druckbildPlanen } from './kartenbild.js';
 import { esc } from '../core/util.js';
@@ -24,8 +24,8 @@ import { dbHolen } from '../core/zustand.js';
 const FARBEN = ['#7b2cbf', '#e76f00', '#00897b', '#c2185b', '#5d4037', '#1565c0'];
 const ohneCors = new Set();            // WMS-Adressen ohne CORS-Freigabe
 const wfsFormat = new Map();           // WFS-Adresse -> funktionierendes Ausgabeformat
-const zustand = new WeakMap();         // karte -> { gruppe, ebenen }
-const meldungen = new Map();           // ebene.id -> letzte Fehlermeldung
+const zustand = new WeakMap();         // karte -> { gruppe, p, schluessel }
+const meldungen = new Map();           // ebene.id -> letzte Meldung (Fehler, „⏳ Lädt …“)
 const felder = new Map();              // ebene.id -> Attributnamen (für die Nummerierung)
 const MAX_NUMMERN = 600;               // mehr Beschriftungen im Ausschnitt werden unleserlich
 
@@ -42,6 +42,11 @@ function melden(id, text) {
   if ((meldungen.get(id) || '') === (text || '')) return; // nichts Neues
   if (text) meldungen.set(id, text); else meldungen.delete(id);
   document.dispatchEvent(new CustomEvent('fachebenen-meldung', { detail: { id, text } }));
+}
+
+// „⏳ Lädt …“ wieder wegnehmen (andere Meldungen bleiben stehen).
+function ladenFertig(id) {
+  if (ebenenMeldung(id).startsWith('⏳')) melden(id, '');
 }
 
 function wmsEbene(karte, e) {
@@ -187,7 +192,7 @@ function merken(e, grenzen, daten) {
 }
 
 // Nur die Objekte im (etwas vergrößerten) Ausschnitt zeigen – das hält auch
-// kleine Fotokarten flott, selbst wenn im Umkreis zehntausende liegen.
+// kleine Fotokarten flott, auch wenn der gemerkte Bereich viel größer ist.
 function imAusschnitt(daten, b) {
   const erste = (c) => (typeof c[0] === 'number' ? c : erste(c[0]));
   return {
@@ -277,13 +282,14 @@ function wfsEbene(karte, e, farbe) {
     laufend = null;
     if (karte.getZoom() < e.minZoom) {
       gruppe.clearLayers(); beschriftung.clearLayers();
-      if (ebenenMeldung(e.id).startsWith('⏳')) melden(e.id, '');
+      ladenFertig(e.id);
       return;
     }
     const b = karte.getBounds();
     let daten = ausSpeicher(e, b);
     if (daten) {
       daten = imAusschnitt(daten, b.pad(0.5));
+      ladenFertig(e.id); // von einer eben abgebrochenen Anfrage
     } else {
       // Bisherige Objekte bleiben stehen, bis die neuen da sind.
       const weit = b.pad(0.25);
@@ -316,7 +322,7 @@ function wfsEbene(karte, e, farbe) {
   ebene.on('remove', () => {
     karte.off('moveend', planen); clearTimeout(timer);
     anfrage++; // laufende Anfrage verwerfen
-    if (laufend) { laufend.abort(); laufend = null; }
+    if (laufend) { laufend.abort(); laufend = null; ladenFertig(e.id); }
     // Der Canvas-Renderer bleibt sonst als leere Fläche auf der Karte liegen.
     if (karte.hasLayer(renderer)) karte.removeLayer(renderer);
   });

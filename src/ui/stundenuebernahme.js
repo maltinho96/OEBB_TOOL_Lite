@@ -7,17 +7,16 @@
 // Gibt es den Eintrag schon, bleiben die erfassten Stunden unangetastet.
 // Danach öffnet sich der Reiter „Stunden“ mit diesem Projekt.
 
-import { feldWert, statusText } from '../core/util.js';
-import { grundordnerHolen } from '../core/storage/index.js';
-import { dbAendern } from '../core/db.js';
-import { dbSetzen, projektAktivSetzen } from '../core/zustand.js';
+import { feldWert, protokollTyp, statusText } from '../core/util.js';
+import { dbSpeichern } from '../core/db.js';
+import { projektAktivSetzen } from '../core/zustand.js';
 import { stVorschlag, abrechnungVon } from '../domain/stunden.js';
 import { dateinameBauen } from '../export/html-export.js';
 import { tabZeigen } from './tabs.js';
 
 function eintragAusProtokoll(tab) {
   return {
-    typ: tab.id.replace('tab-', ''),
+    typ: protokollTyp(tab),
     nummer: feldWert(tab, 'nummer'),
     datum: feldWert(tab, 'datum'),
     datum2: feldWert(tab, 'datum2'),
@@ -36,15 +35,11 @@ async function inStundenUeberfuehren(tab) {
     alert('Bitte zuerst das Datum der Begehung eintragen.');
     return;
   }
-  const ordner = await grundordnerHolen(true);
-  if (!ordner) { statusText('Bitte zuerst den Grundordner verbinden.'); return; }
-
   const name = dateinameBauen(tab);
   let neu = false;
-  const db = await dbAendern(ordner, (db) => {
+  const db = await dbSpeichern((db) => {
     const p = db.projekte[pid];
     if (!p) return;
-    p.eintraege = p.eintraege || {};
     const alt = p.eintraege[name];
     if (alt && alt.stunden && alt.stunden.length) {
       // Stunden schon erfasst: nur Angaben zum Protokoll auffrischen.
@@ -54,7 +49,7 @@ async function inStundenUeberfuehren(tab) {
       neu = true;
     }
   });
-  dbSetzen(db);
+  if (!db) return;
   if (!db.projekte[pid]) { alert('Das gewählte Projekt gibt es nicht mehr in der Datenbank.'); return; }
   statusText(neu ? '⏱ In Stunden übernommen: ' + name : 'Eintrag war schon da – Stunden unverändert: ' + name);
   // Zum Stunden-Reiter mit diesem Projekt.

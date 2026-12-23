@@ -4,12 +4,11 @@
 
 import { anlassText } from '../domain/anlass.js';
 import { feldWert } from '../core/util.js';
-import { dbHolen } from '../core/zustand.js';
+import { projektDaten } from '../core/zustand.js';
 import { PROTOKOLL_TABS } from '../config/konstanten.js';
 
 function behoerdeVon(tab) {
-  const db = dbHolen();
-  const p = tab.dataset.projektId && db && db.projekte ? db.projekte[tab.dataset.projektId] : null;
+  const p = projektDaten(tab.dataset.projektId);
   return (p && p.infos && p.infos.behoerde) || '';
 }
 

@@ -39,10 +39,14 @@ export function projektAktiv() {
   return aktivesProjekt;
 }
 
-// Das gewählte Projekt aus der geladenen Datenbank (oder null).
+// Ein Projekt aus der geladenen Datenbank (oder null).
+export function projektDaten(id) {
+  return (id && letzteDb && letzteDb.projekte && letzteDb.projekte[id]) || null;
+}
+
+// Das gewählte Projekt (oder null).
 export function projektAktivDaten() {
-  const db = letzteDb;
-  return aktivesProjekt && db && db.projekte ? db.projekte[aktivesProjekt] || null : null;
+  return projektDaten(aktivesProjekt);
 }
 
 export function projektAktivSetzen(id) {

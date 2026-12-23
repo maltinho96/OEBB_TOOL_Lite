@@ -4,14 +4,14 @@
 // ui/team.js und ui/shapefiles.js für die jeweiligen Formularabschnitte.
 //
 // projektOrdnerVerknuepfen, projektStatusSetzen und
-// projektLoeschenMitBestaetigung exportiert ui/dashboard.js (Tabellen-Aktionen).
+// projektLoeschenMitBestaetigung nutzt ui/dashboard.js (Tabellen-Aktionen).
 
 import L from 'leaflet';
 import { statusText } from '../core/util.js';
 import { KARTE_START } from '../config/konstanten.js';
-import { grundordnerHolen, waehleProjektordner } from '../core/storage/index.js';
-import { dbAendern } from '../core/db.js';
-import { dbSetzen, dbHolen, projektAktivSetzen } from '../core/zustand.js';
+import { waehleProjektordner } from '../core/storage/index.js';
+import { dbSpeichern } from '../core/db.js';
+import { projektDaten, projektAktivSetzen } from '../core/zustand.js';
 import { nadelIcon, osmEbene } from './karte.js';
 import { teamAnzeigen } from './team.js';
 import { listenFuellen, listenLesen } from './projektlisten.js';
@@ -23,8 +23,41 @@ import {
   aktenzeichenListe,
   hauptAktenzeichen,
   verteilerListe,
+  projektStatus,
   EMAIL_MUSTER,
 } from '../domain/projekt.js';
+import { abrechnungVon } from '../domain/stunden.js';
+
+// Einfache Formularfelder: Feld-Id -> Name im Projekt bzw. in p.infos.
+// Leeren, Laden und Speichern laufen über diese beiden Listen – ein neues
+// Feld muss nur hier (und im HTML in ui/dashboard.js) eingetragen werden.
+const PROJEKT_FELDER = {
+  npName: 'name',
+  npNummer: 'projektnummer',
+  npOrt: 'ort',
+  npStart: 'start',
+  npEnde: 'ende',
+};
+const INFO_FELDER = {
+  npAuftraggeber: 'auftraggeber',
+  npAnsprechpartner: 'ansprechpartner',
+  npAnsprechpartnerTelefon: 'ansprechpartnerTelefon',
+  npAnsprechpartnerEmail: 'ansprechpartnerEmail',
+  npBaufirma: 'baufirma',
+  npLandkreis: 'landkreis',
+  npBehoerde: 'behoerde',
+  npBehoerdeTelefon: 'behoerdeTelefon',
+  npBehoerdeEmail: 'behoerdeEmail',
+  npNotizen: 'notizen',
+};
+const el = (id) => document.getElementById(id);
+
+function felderFuellen(felder, werte) {
+  Object.entries(felder).forEach(([id, name]) => { el(id).value = (werte && werte[name]) || ''; });
+}
+function felderLesen(felder) {
+  return Object.fromEntries(Object.entries(felder).map(([id, name]) => [name, el(id).value.trim()]));
+}
 
 // Wird von ui/dashboard.js gesetzt: nach jeder Datenänderung hier soll
 // die Tabelle/die Kacheln neu gezeichnet werden. Vermeidet einen
@@ -68,12 +101,11 @@ function nadelEntfernen() {
 // ---------- Formular öffnen/schließen/leeren ----------
 
 function formularLeeren() {
-  ['npName', 'npNummer', 'npOrt', 'npAuftraggeber', 'npBaufirma', 'npAnsprechpartner', 'npAnsprechpartnerTelefon', 'npAnsprechpartnerEmail', 'npLandkreis', 'npBehoerde', 'npBehoerdeTelefon', 'npBehoerdeEmail', 'npNotizen', 'npStart', 'npEnde'].forEach((id) => {
-    document.getElementById(id).value = '';
-  });
+  felderFuellen(PROJEKT_FELDER, null);
+  felderFuellen(INFO_FELDER, null);
   document.getElementById('npStatus').value = 'aktuell';
   document.getElementById('npAbrechnung').value = 'stunde';
-  teamAnzeigen();
+  teamAnzeigen('', '');
   listenFuellen([], []);
   nadelEntfernen();
   flaechenLeeren();
@@ -85,6 +117,13 @@ function formularLeeren() {
   if (t) t.textContent = 'Neues Projekt anlegen';
   // Beim Anlegen wird der Ordner ohnehin abgefragt – Zeile nur beim Bearbeiten.
   document.getElementById('npOrdnerZeile').style.display = 'none';
+}
+
+// Knopf „＋ Neues Projekt anlegen“. Steht noch ein Projekt zum Bearbeiten im
+// Formular, erst leeren – sonst würde dieses überschrieben.
+function neuesProjekt() {
+  if (bearbeitePid) formularLeeren();
+  projektFormularOeffnen();
 }
 
 function projektFormularOeffnen() {
@@ -106,30 +145,15 @@ function bearbeitenAbbrechen() {
 }
 
 export function projektBearbeiten(pid) {
-  const db = dbHolen();
-  if (!db || !db.projekte[pid]) return;
-  const p = db.projekte[pid];
+  const p = projektDaten(pid);
+  if (!p) return;
   projektFormularOeffnen();
-  document.getElementById('npName').value = p.name || '';
-  document.getElementById('npNummer').value = p.projektnummer || '';
-  document.getElementById('npOrt').value = p.ort || '';
-  document.getElementById('npStatus').value = p.status || 'aktuell';
-  document.getElementById('npAbrechnung').value = p.abrechnung === 'tag' ? 'tag' : 'stunde';
-  document.getElementById('npStart').value = p.start || '';
-  document.getElementById('npEnde').value = p.ende || '';
+  felderFuellen(PROJEKT_FELDER, p);
+  felderFuellen(INFO_FELDER, p.infos);
+  document.getElementById('npStatus').value = projektStatus(p);
+  document.getElementById('npAbrechnung').value = abrechnungVon(p);
   teamAnzeigen(p.hauptverantwortlich || '', p.zweitverantwortlich || '');
-  const i = p.infos || {};
-  document.getElementById('npAuftraggeber').value = i.auftraggeber || '';
-  document.getElementById('npAnsprechpartner').value = i.ansprechpartner || '';
-  document.getElementById('npAnsprechpartnerTelefon').value = i.ansprechpartnerTelefon || '';
-  document.getElementById('npAnsprechpartnerEmail').value = i.ansprechpartnerEmail || '';
-  document.getElementById('npBaufirma').value = i.baufirma || '';
-  document.getElementById('npLandkreis').value = i.landkreis || '';
-  document.getElementById('npBehoerde').value = i.behoerde || '';
-  document.getElementById('npBehoerdeTelefon').value = i.behoerdeTelefon || '';
-  document.getElementById('npBehoerdeEmail').value = i.behoerdeEmail || '';
   listenFuellen(aktenzeichenListe(p), verteilerListe(p));
-  document.getElementById('npNotizen').value = i.notizen || '';
   if (p.lat != null && p.lng != null) { nadelSetzen(p.lat, p.lng); npKarte.setView([p.lat, p.lng], 12); }
   else nadelEntfernen();
   flaechenLaden(p.flaechen);
@@ -147,8 +171,7 @@ function ordnerAnzeigen(pid) {
   const zeile = document.getElementById('npOrdnerZeile');
   const name = document.getElementById('npOrdnerName');
   zeile.style.display = '';
-  const db = dbHolen();
-  const o = db && db.projekte[pid] && db.projekte[pid].ordner;
+  const o = (projektDaten(pid) || {}).ordner;
   name.textContent = o && o.name ? '📁 ' + (o.pfad || o.name) : 'noch keiner verknüpft';
 }
 
@@ -157,33 +180,44 @@ async function ordnerAendern() {
   if (await projektOrdnerVerknuepfen(bearbeitePid)) ordnerAnzeigen(bearbeitePid);
 }
 
-// Gewählten Ordner als { name, pfad } (pfad nur im Desktop-Programm).
-function ordnerDaten(h) {
-  return { name: h.name || '', pfad: h.pfad || '' };
+// Gewählten Ordner als { name, pfad }. Den Pfad kennt nur das Programm, der
+// Browser verrät ihn nicht: Wählt jemand im Browser denselben Ordner noch
+// einmal, bleibt der schon bekannte Pfad für die Kolleg*innen erhalten.
+function ordnerDaten(h, bisher) {
+  const pfad = h.pfad || (bisher && bisher.name === h.name ? bisher.pfad : '') || '';
+  return { name: h.name || '', pfad };
 }
 
 // ---------- Anlegen / Ordner verknüpfen / Löschen / Status ----------
 
+// Speichern läuft gerade (ein zweiter Klick würde das Projekt doppelt anlegen).
+let speichert = false;
+
 async function projektAnlegen() {
-  const name = document.getElementById('npName').value.trim();
-  const nummer = document.getElementById('npNummer').value.trim();
-  if (!name && !nummer) { alert('Bitte mindestens Projektname oder Projektnummer angeben.'); return; }
+  if (speichert) return;
+  speichert = true;
+  try {
+    await formularSpeichern();
+  } finally {
+    speichert = false;
+  }
+}
+
+async function formularSpeichern() {
+  const grunddaten = felderLesen(PROJEKT_FELDER);
+  const infos = felderLesen(INFO_FELDER);
+  if (!grunddaten.name && !grunddaten.projektnummer) { alert('Bitte mindestens Projektname oder Projektnummer angeben.'); return; }
   const { aktenzeichen, verteiler, ungueltig } = listenLesen();
-  const behoerdeMail = document.getElementById('npBehoerdeEmail').value.trim();
-  if (behoerdeMail && !EMAIL_MUSTER.test(behoerdeMail)) ungueltig.push(behoerdeMail + ' (Behörde)');
+  if (infos.behoerdeEmail && !EMAIL_MUSTER.test(infos.behoerdeEmail)) ungueltig.push(infos.behoerdeEmail + ' (Behörde)');
   if (ungueltig.length) {
     alert('Diese E-Mail-Adressen sind ungültig:\n' + ungueltig.join('\n') + '\n\nBitte korrigieren.');
     return;
   }
 
   const daten = {
-    name,
-    projektnummer: nummer,
-    ort: document.getElementById('npOrt').value.trim(),
+    ...grunddaten,
     status: document.getElementById('npStatus').value,
     abrechnung: document.getElementById('npAbrechnung').value,
-    start: document.getElementById('npStart').value,
-    ende: document.getElementById('npEnde').value,
     hauptverantwortlich: document.getElementById('npHauptverantwortlich').value,
     zweitverantwortlich: document.getElementById('npZweitverantwortlich').value,
     lat: npLat,
@@ -191,22 +225,10 @@ async function projektAnlegen() {
     flaechen: flaechenAktuelle(),
     aktenzeichen,
     verteiler,
-    infos: {
-      auftraggeber: document.getElementById('npAuftraggeber').value.trim(),
-      ansprechpartner: document.getElementById('npAnsprechpartner').value.trim(),
-      ansprechpartnerTelefon: document.getElementById('npAnsprechpartnerTelefon').value.trim(),
-      ansprechpartnerEmail: document.getElementById('npAnsprechpartnerEmail').value.trim(),
-      baufirma: document.getElementById('npBaufirma').value.trim(),
-      landkreis: document.getElementById('npLandkreis').value.trim(),
-      behoerde: document.getElementById('npBehoerde').value.trim(),
-      behoerdeTelefon: document.getElementById('npBehoerdeTelefon').value.trim(),
-      behoerdeEmail: document.getElementById('npBehoerdeEmail').value.trim(),
-      // Haupt-Aktenzeichen zusätzlich als Text (für ältere Auswertungen).
-      aktenzeichen: hauptAktenzeichen({ aktenzeichen }),
-      notizen: document.getElementById('npNotizen').value.trim(),
-    },
+    // Haupt-Aktenzeichen zusätzlich als Text (für ältere Auswertungen).
+    infos: { ...infos, aktenzeichen: hauptAktenzeichen({ aktenzeichen }) },
   };
-  const neuId = bearbeitePid || neueProjektId();
+  const pid = bearbeitePid || neueProjektId();
   const warBearbeitung = !!bearbeitePid;
 
   // Neues Projekt: den Protokollordner ZUERST wählen lassen. Der Browser
@@ -215,18 +237,14 @@ async function projektAnlegen() {
   // diese Frist abgelaufen und der Dialog ginge nicht mehr auf.
   if (!warBearbeitung) {
     statusText('Bitte den Protokollordner des Projekts wählen (dort wird gespeichert) …');
-    const h = await waehleProjektordner(neuId);
+    const h = await waehleProjektordner(pid);
     if (h) daten.ordner = ordnerDaten(h);
     else statusText('Kein Protokollordner gewählt – später in der Tabelle über 📂 verknüpfen.');
   }
 
-  const ordner = await grundordnerHolen(true);
-  if (!ordner) { statusText('Bitte zuerst den Grundordner festlegen.'); return; }
-  const db = await dbAendern(ordner, (db) => {
-    projektSchreiben(db, neuId, daten, warBearbeitung);
-  });
-  dbSetzen(db);
-  if (!warBearbeitung) projektAktivSetzen(neuId); // neues Projekt gleich oben wählen
+  const db = await dbSpeichern((db) => { projektSchreiben(db, pid, daten, warBearbeitung); });
+  if (!db) return; // nicht gespeichert – Formular mit den Eingaben offen lassen
+  if (!warBearbeitung) projektAktivSetzen(pid); // neues Projekt gleich oben wählen
   aufAenderung(db);
 
   formularLeeren();
@@ -237,41 +255,31 @@ async function projektAnlegen() {
 export async function projektOrdnerVerknuepfen(id) {
   const h = await waehleProjektordner(id);
   if (!h) return false;
-  const ordner = await grundordnerHolen(true);
-  if (!ordner) return false;
-  const db = await dbAendern(ordner, (db) => {
-    if (db.projekte[id]) db.projekte[id].ordner = ordnerDaten(h);
-  });
-  dbSetzen(db);
-  aufAenderung(db);
+  const db = await projektAendern(id, (p) => { p.ordner = ordnerDaten(h, p.ordner); });
+  if (!db) return false;
   statusText('Protokollordner verknüpft: ' + (h.pfad || h.name));
   return true;
 }
 
-export async function projektStatusSetzen(id, neuerStatus) {
-  const ordner = await grundordnerHolen(true);
-  if (!ordner) return;
-  const db = await dbAendern(ordner, (db) => {
-    if (db.projekte[id]) db.projekte[id].status = neuerStatus;
-  });
-  dbSetzen(db);
-  aufAenderung(db);
+// Ein Projekt in der Datenbank ändern und die Tabelle neu zeichnen.
+async function projektAendern(id, fn) {
+  const db = await dbSpeichern((db) => { if (db.projekte[id]) fn(db.projekte[id]); });
+  if (db) aufAenderung(db);
+  return db;
+}
+
+export function projektStatusSetzen(id, neuerStatus) {
+  return projektAendern(id, (p) => { p.status = neuerStatus; });
 }
 
 export async function projektLoeschenMitBestaetigung(id) {
-  const db0 = dbHolen();
-  const p = db0 && db0.projekte[id];
+  const p = projektDaten(id);
   if (!p) return;
   if (!confirm('Projekt „' + (p.name || p.projektnummer) + '“ mit ' + Object.keys(p.eintraege).length +
     ' Einträgen aus der Datenbank löschen?\n(Die Protokoll-Dateien selbst bleiben unberührt.)')) return;
 
-  const ordner = await grundordnerHolen(true);
-  if (!ordner) return;
-  const db = await dbAendern(ordner, (db) => {
-    projektAusDbLoeschen(db, id);
-  });
-  dbSetzen(db);
-  aufAenderung(db);
+  const db = await dbSpeichern((db) => { projektAusDbLoeschen(db, id); });
+  if (db) aufAenderung(db);
 }
 
 // ---------- Initialisierung ----------
@@ -285,7 +293,7 @@ export function projektformularInit(section) {
     const btn = e.target.closest('[data-aktion]');
     if (!btn) return;
     switch (btn.dataset.aktion) {
-      case 'projekt-formular-oeffnen': projektFormularOeffnen(); break;
+      case 'projekt-formular-oeffnen': neuesProjekt(); break;
       case 'nadel-entfernen': nadelEntfernen(); break;
       case 'projekt-anlegen': projektAnlegen(); break;
       case 'bearbeiten-abbrechen': bearbeitenAbbrechen(); break;

@@ -37,9 +37,6 @@ export const MONATE = [
   'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember',
 ];
 
-// Alle Protokoll-Reiter (ids aus schema/*.js). Zentral hier, damit Reiter-
-// Umschaltung, Projekt-Auswahl und Fußzeile dieselbe Liste nutzen – ein
-// neuer Protokolltyp muss nur hier und in schema/index.js eingetragen werden.
 // Anzeigenamen der Protokolltypen (aus den Metadaten gespeicherter Dateien).
 export const TYP_NAMEN = {
   protokoll: 'Protokoll',
@@ -49,4 +46,7 @@ export const TYP_NAMEN = {
   termin: 'Weiterer Termin',
 };
 
+// Alle Protokoll-Reiter (ids aus schema/*.js). Zentral hier, damit Reiter-
+// Umschaltung, Projekt-Auswahl und Fußzeile dieselbe Liste nutzen – ein
+// neuer Protokolltyp muss nur hier und in schema/index.js eingetragen werden.
 export const PROTOKOLL_TABS = ['tab-protokoll', 'tab-vorbegehung', 'tab-belehrung-karel'];

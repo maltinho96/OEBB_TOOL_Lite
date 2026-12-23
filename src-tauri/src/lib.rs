@@ -12,7 +12,7 @@
 //   (Ubuntu zusätzlich zuerst: /etc/oebb-tool/oebb-konfig.txt)
 // Inhalt:  Grundordner=\\server\Projekte\ÖBB
 
-use base64::Engine;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde::Serialize;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -50,11 +50,13 @@ fn wurzel_merken(z: &Zugriff, pfad: &str) {
     }
 }
 
-fn datei_merken(z: &Zugriff, pfad: &Path) {
+// Gibt den Pfad als Text zurück (so geht er an die Oberfläche).
+fn datei_merken(z: &Zugriff, pfad: &Path) -> String {
     let mut d = z.dateien.lock().unwrap();
-    if !d.contains(&pfad.to_path_buf()) {
+    if !d.iter().any(|x| x == pfad) {
         d.push(pfad.to_path_buf());
     }
+    pfad.display().to_string()
 }
 
 fn ordner_erlaubt(z: &Zugriff, ordner: &str) -> Result<(), String> {
@@ -84,10 +86,21 @@ fn datei_erlaubt(z: &Zugriff, pfad: &str) -> Result<(), String> {
     }
 }
 
+// Hinweis zu den Befehlen: Alles, was Dateien anfasst, ist als
+// #[tauri::command(async)] markiert und läuft damit NICHT im Fenster-Thread.
+// Sonst friert das ganze Fenster ein, solange ein langsames Netzlaufwerk (VPN)
+// auf sich warten lässt.
+
 const KONFIG_DATEI: &str = "oebb-konfig.txt";
 
 fn fehler<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
+}
+
+// Datei in einem freigegebenen Ordner (prüft Freigabe und Dateinamen).
+fn erlaubter_pfad(z: &Zugriff, ordner: &str, name: &str) -> Result<PathBuf, String> {
+    ordner_erlaubt(z, ordner)?;
+    pfad_in(ordner, name)
 }
 
 // Nur einfache Dateinamen – kein "..", keine Pfadtrenner.
@@ -112,6 +125,17 @@ fn konfig_kandidaten(app: &tauri::AppHandle) -> Vec<PathBuf> {
         v.push(d.join(KONFIG_DATEI));
     }
     v
+}
+
+// Der Windows-Editor speichert je nach Einstellung als UTF-8 (auch mit
+// unsichtbarer Kennung am Anfang) oder ANSI – beides soll gelten, sonst würde
+// z. B. ein Pfad mit „Ö“ in einer von der IT verteilten Datei stillschweigend
+// nicht erkannt.
+fn konfig_text(roh: Vec<u8>) -> String {
+    match String::from_utf8(roh) {
+        Ok(t) => t.trim_start_matches('\u{feff}').to_string(),
+        Err(e) => e.into_bytes().iter().map(|&b| b as char).collect(),
+    }
 }
 
 fn pfad_aus_konfig(text: &str) -> Option<String> {
@@ -157,7 +181,7 @@ fn veraltet(_k: &Path) -> bool {
     false
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn konfig_lesen(app: tauri::AppHandle, z: tauri::State<Zugriff>) -> Konfig {
     let kandidaten = konfig_kandidaten(&app);
     let benutzer_datei = kandidaten.last().map(|p| p.display().to_string()).unwrap_or_default();
@@ -170,8 +194,8 @@ fn konfig_lesen(app: tauri::AppHandle, z: tauri::State<Zugriff>) -> Konfig {
         }
     }
     for k in &kandidaten {
-        if let Ok(t) = fs::read_to_string(k) {
-            if let Some(p) = pfad_aus_konfig(&t) {
+        if let Ok(roh) = fs::read(k) {
+            if let Some(p) = pfad_aus_konfig(&konfig_text(roh)) {
                 wurzel_merken(&z, &p);
                 return Konfig { grundordner: Some(p), datei: Some(k.display().to_string()), benutzer_datei };
             }
@@ -180,7 +204,7 @@ fn konfig_lesen(app: tauri::AppHandle, z: tauri::State<Zugriff>) -> Konfig {
     Konfig { grundordner: None, datei: None, benutzer_datei }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn konfig_speichern(app: tauri::AppHandle, z: tauri::State<Zugriff>, grundordner: String) -> Result<String, String> {
     // Nur ein Ordner, den der Mensch gerade im Dialog gewählt hat.
     ordner_erlaubt(&z, &grundordner)?;
@@ -196,7 +220,7 @@ fn konfig_speichern(app: tauri::AppHandle, z: tauri::State<Zugriff>, grundordner
     Ok(datei.display().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ordner_existiert(z: tauri::State<Zugriff>, pfad: String) -> bool {
     ordner_erlaubt(&z, &pfad).is_ok() && Path::new(&pfad).is_dir()
 }
@@ -222,6 +246,11 @@ fn mit_filter(d: Dialog, name: &str, endungen: &[String]) -> Dialog {
     d.add_filter(name, &e)
 }
 
+// Auswahl eines Dialogs als Pfad (None = abgebrochen).
+fn gewaehlt(wahl: Option<tauri_plugin_dialog::FilePath>) -> Option<PathBuf> {
+    wahl.and_then(|f| f.into_path().ok())
+}
+
 #[tauri::command]
 async fn ordner_waehlen(
     app: tauri::AppHandle,
@@ -230,14 +259,11 @@ async fn ordner_waehlen(
     start: Option<String>,
 ) -> Result<Option<String>, String> {
     let d = mit_start(app.dialog().file().set_title(&titel), start);
-    match d.blocking_pick_folder().and_then(|f| f.into_path().ok()) {
-        Some(p) => {
-            let s = p.display().to_string();
-            wurzel_merken(&z, &s);
-            Ok(Some(s))
-        }
-        None => Ok(None),
-    }
+    Ok(gewaehlt(d.blocking_pick_folder()).map(|p| {
+        let s = p.display().to_string();
+        wurzel_merken(&z, &s);
+        s
+    }))
 }
 
 #[tauri::command]
@@ -248,14 +274,8 @@ async fn datei_waehlen(
     name: String,
     endungen: Vec<String>,
 ) -> Result<Option<String>, String> {
-    let wahl = mit_filter(app.dialog().file().set_title(&titel), &name, &endungen).blocking_pick_file();
-    match wahl.and_then(|f| f.into_path().ok()) {
-        Some(p) => {
-            datei_merken(&z, &p);
-            Ok(Some(p.display().to_string()))
-        }
-        None => Ok(None),
-    }
+    let d = mit_filter(app.dialog().file().set_title(&titel), &name, &endungen);
+    Ok(gewaehlt(d.blocking_pick_file()).map(|p| datei_merken(&z, &p)))
 }
 
 // Protokoll laden: Öffnen-Dialog (optional im Projektordner) und die gewählte
@@ -275,7 +295,7 @@ async fn datei_oeffnen(
     endungen: Vec<String>,
 ) -> Result<Option<GeoeffneteDatei>, String> {
     let d = mit_start(mit_filter(app.dialog().file().set_title(&titel), &name, &endungen), start);
-    match d.blocking_pick_file().and_then(|f| f.into_path().ok()) {
+    match gewaehlt(d.blocking_pick_file()) {
         Some(p) => {
             let b = fs::read(&p).map_err(fehler)?;
             Ok(Some(GeoeffneteDatei {
@@ -420,19 +440,12 @@ async fn speicherort_waehlen(
     endungen: Vec<String>,
 ) -> Result<Option<String>, String> {
     let d = mit_start(mit_filter(app.dialog().file().set_file_name(&vorschlag), &name, &endungen), start);
-    match d.blocking_save_file().and_then(|f| f.into_path().ok()) {
-        Some(p) => {
-            datei_merken(&z, &p);
-            Ok(Some(p.display().to_string()))
-        }
-        None => Ok(None),
-    }
+    Ok(gewaehlt(d.blocking_save_file()).map(|p| datei_merken(&z, &p)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn datei_lesen(z: tauri::State<Zugriff>, ordner: String, name: String) -> Result<Option<String>, String> {
-    ordner_erlaubt(&z, &ordner)?;
-    let p = pfad_in(&ordner, &name)?;
+    let p = erlaubter_pfad(&z, &ordner, &name)?;
     match fs::read(&p) {
         Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
         // Nur "gibt es nicht" ist ein leeres Ergebnis. Andere Fehler (Datei
@@ -443,20 +456,18 @@ fn datei_lesen(z: tauri::State<Zugriff>, ordner: String, name: String) -> Result
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn datei_lesen_base64(z: tauri::State<Zugriff>, ordner: String, name: String) -> Result<Option<String>, String> {
-    ordner_erlaubt(&z, &ordner)?;
-    let p = pfad_in(&ordner, &name)?;
+    let p = erlaubter_pfad(&z, &ordner, &name)?;
     match fs::read(&p) {
-        Ok(b) => Ok(Some(base64::engine::general_purpose::STANDARD.encode(b))),
+        Ok(b) => Ok(Some(BASE64.encode(b))),
         Err(_) => Ok(None),
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn datei_schreiben(z: tauri::State<Zugriff>, ordner: String, name: String, text: String) -> Result<(), String> {
-    ordner_erlaubt(&z, &ordner)?;
-    sicher_schreiben(&pfad_in(&ordner, &name)?, text.as_bytes())
+    sicher_schreiben(&erlaubter_pfad(&z, &ordner, &name)?, text.as_bytes())
 }
 
 // Erst in eine Hilfsdatei, dann umbenennen: eine halb geschriebene Datei
@@ -466,7 +477,10 @@ fn sicher_schreiben(ziel: &Path, daten: &[u8]) -> Result<(), String> {
     let mut tmp = ziel.as_os_str().to_owned();
     tmp.push(".schreiben");
     let tmp = PathBuf::from(tmp);
-    fs::write(&tmp, daten).map_err(fehler)?;
+    if let Err(e) = fs::write(&tmp, daten) {
+        let _ = fs::remove_file(&tmp); // halbe Hilfsdatei nicht liegen lassen
+        return Err(fehler(e));
+    }
     if fs::rename(&tmp, ziel).is_err() {
         let ergebnis = fs::write(ziel, daten).map_err(fehler);
         let _ = fs::remove_file(&tmp);
@@ -475,29 +489,27 @@ fn sicher_schreiben(ziel: &Path, daten: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn datei_loeschen(z: tauri::State<Zugriff>, ordner: String, name: String) -> Result<(), String> {
-    ordner_erlaubt(&z, &ordner)?;
-    let p = pfad_in(&ordner, &name)?;
+    let p = erlaubter_pfad(&z, &ordner, &name)?;
     let _ = fs::remove_file(p);
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn unterordner(z: tauri::State<Zugriff>, ordner: String, name: String) -> Result<String, String> {
-    ordner_erlaubt(&z, &ordner)?;
-    let p = pfad_in(&ordner, &name)?;
+    let p = erlaubter_pfad(&z, &ordner, &name)?;
     fs::create_dir_all(&p).map_err(fehler)?;
     Ok(p.display().to_string())
 }
 
 // Speichern-Dialog-Ziel: ganzer Pfad (kommt aus dem Speichern-Dialog).
-#[tauri::command]
+#[tauri::command(async)]
 fn pfad_schreiben(z: tauri::State<Zugriff>, pfad: String, text: Option<String>, base64: Option<String>) -> Result<(), String> {
     datei_erlaubt(&z, &pfad)?; // nur ein Ziel aus dem Speichern-Dialog
     let daten = match (text, base64) {
         (Some(t), _) => t.into_bytes(),
-        (None, Some(b)) => base64::engine::general_purpose::STANDARD.decode(b).map_err(fehler)?,
+        (None, Some(b)) => BASE64.decode(b).map_err(fehler)?,
         _ => return Err("Kein Inhalt".into()),
     };
     sicher_schreiben(Path::new(&pfad), &daten)
@@ -505,7 +517,7 @@ fn pfad_schreiben(z: tauri::State<Zugriff>, pfad: String, text: Option<String>, 
 
 // Namen im Ordner (eine Ebene) – für die Einrichtung: leer, bestehender
 // Grundordner oder fremder Ordner?
-#[tauri::command]
+#[tauri::command(async)]
 fn ordner_inhalt(z: tauri::State<Zugriff>, pfad: String) -> Result<Vec<String>, String> {
     ordner_erlaubt(&z, &pfad)?;
     let mut namen = Vec::new();
@@ -516,11 +528,10 @@ fn ordner_inhalt(z: tauri::State<Zugriff>, pfad: String) -> Result<Vec<String>, 
 }
 
 // Logo bei der Einrichtung in den Grundordner kopieren.
-#[tauri::command]
+#[tauri::command(async)]
 fn datei_kopieren(z: tauri::State<Zugriff>, quelle: String, ordner: String, name: String) -> Result<(), String> {
     datei_erlaubt(&z, &quelle)?; // Quelle kommt aus dem Datei-Dialog
-    ordner_erlaubt(&z, &ordner)?;
-    let ziel = pfad_in(&ordner, &name)?;
+    let ziel = erlaubter_pfad(&z, &ordner, &name)?;
     fs::copy(quelle, ziel).map_err(fehler)?;
     Ok(())
 }
@@ -536,7 +547,7 @@ fn kopfzeile_kodieren(s: &str) -> String {
     if s.is_ascii() {
         s.to_string()
     } else {
-        format!("=?UTF-8?B?{}?=", base64::engine::general_purpose::STANDARD.encode(s.as_bytes()))
+        format!("=?UTF-8?B?{}?=", BASE64.encode(s.as_bytes()))
     }
 }
 
@@ -576,7 +587,7 @@ fn mail_ordner() -> Result<PathBuf, String> {
 }
 
 fn eml_bauen(an: &[String], cc: &[String], betreff: &str, html: &str) -> String {
-    let rumpf = base64::engine::general_purpose::STANDARD.encode(html.as_bytes());
+    let rumpf = BASE64.encode(html.as_bytes());
     let mut zeilen = String::new();
     for (i, c) in rumpf.chars().enumerate() {
         if i > 0 && i % 76 == 0 {
@@ -597,7 +608,7 @@ fn eml_bauen(an: &[String], cc: &[String], betreff: &str, html: &str) -> String 
     kopf + &zeilen + "\r\n"
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn mail_oeffnen(app: tauri::AppHandle, an: Vec<String>, cc: Vec<String>, betreff: String, html: String) -> Result<String, String> {
     use tauri_plugin_opener::OpenerExt;
     let an = adressen_pruefen(&an)?;
@@ -713,6 +724,19 @@ mod tests {
     }
 
     #[test]
+    fn schreiben_ersetzt_ohne_reste() {
+        let basis = std::env::temp_dir().join(format!("oebb-schreiben-{}", std::process::id()));
+        fs::create_dir_all(&basis).unwrap();
+        let ziel = basis.join("db.json");
+        sicher_schreiben(&ziel, b"alt").unwrap();
+        sicher_schreiben(&ziel, b"neu").unwrap();
+        assert_eq!(fs::read(&ziel).unwrap(), b"neu");
+        assert_eq!(fs::read_dir(&basis).unwrap().count(), 1); // keine Hilfsdatei übrig
+        assert!(sicher_schreiben(&basis.join("fehlt").join("x"), b"x").is_err());
+        let _ = fs::remove_dir_all(basis);
+    }
+
+    #[test]
     fn mail_entwurf() {
         assert!(adressen_pruefen(&["a@b.de".into(), " c@d.de ".into()]).is_ok());
         assert!(adressen_pruefen(&["a@b.de\r\nBcc: x@y.de".into()]).is_err());
@@ -721,7 +745,7 @@ mod tests {
         assert!(e.starts_with("X-Unsent: 1\r\nTo: a@b.de\r\nCc: c@d.de, e@f.de\r\nSubject: =?UTF-8?B?"));
         assert!(!e.contains("\nX: y"));
         let b64 = e.split("\r\n\r\n").nth(1).unwrap().replace("\r\n", "");
-        let roh = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        let roh = BASE64.decode(b64).unwrap();
         assert_eq!(String::from_utf8(roh).unwrap(), "<b>Ü</b>");
     }
 
@@ -730,5 +754,9 @@ mod tests {
         assert_eq!(pfad_aus_konfig("# x\nGrundordner=\\\\srv\\a b\n"), Some("\\\\srv\\a b".to_string()));
         assert_eq!(pfad_aus_konfig("Pfad = \"/mnt/x\""), Some("/mnt/x".to_string()));
         assert_eq!(pfad_aus_konfig("# nur Kommentar"), None);
+        // Windows-Editor: UTF-8 mit Kennung und ANSI
+        let soll = Some("X:\\ÖBB".to_string());
+        assert_eq!(pfad_aus_konfig(&konfig_text("\u{feff}Grundordner=X:\\ÖBB".as_bytes().to_vec())), soll);
+        assert_eq!(pfad_aus_konfig(&konfig_text(b"Grundordner=X:\\\xd6BB".to_vec())), soll);
     }
 }

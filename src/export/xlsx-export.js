@@ -1,30 +1,24 @@
-// Stundenzettel-Export: Excel-Arbeitsmappe (ein Blatt je Monat, formatiert),
-// PDF-Druck des Stunden-Reiters und der
-// Monatsauswahl-Dialog, den die Übersichtstabelle beim Sprung aus einem
-// Projekt öffnet. Originalgetreu portiert; xlsx-js-style ersetzt die im
-// Original eingebettete Kopie derselben Bibliothek (kommt jetzt aus npm).
+// Stundenzettel-Export: Excel-Arbeitsmappe (ein Blatt je Monat, formatiert)
+// und PDF des Stunden-Reiters. Projekt = Auswahl oben in der Leiste, Monat =
+// Auswahl im Reiter (ui/stundentabelle.js).
 
 import * as XLSX from 'xlsx-js-style';
 import { istAndroidApp, androidSpeichern } from '../core/android.js';
-import { statusText, datumDeutsch } from '../core/util.js';
+import { statusText, datumDeutsch, fehlerText } from '../core/util.js';
 import { grundordnerHolen, istDesktop, speichernUnter, pdfDirektMoeglich, gespeicherterProjektordner } from '../core/storage/index.js';
 import { pdfMitDialog } from '../ui/werkzeuge.js';
-import { dbLesen } from '../core/db.js';
-import { dbSetzen, dbHolen, projektAktiv } from '../core/zustand.js';
-import { projektStundenzeilen, nachMonat, monatsName, smNummer, abrechnungVon } from '../domain/stunden.js';
+import { dbLaden } from '../core/db.js';
+import { projektAktiv, projektAktivDaten } from '../core/zustand.js';
+import { zeilenFuerMonat, monatsName, smNummer, abrechnungVon, summe } from '../domain/stunden.js';
 
 // ---------- Excel-Arbeitsmappe bauen ----------
 
 function arbeitsmappeBauen(db, pid, mkey) {
   const p = db.projekte[pid];
-  let zeilen = projektStundenzeilen(p);
-  if (mkey && mkey !== 'alle') {
-    zeilen = zeilen.filter((z) => (z.datum || '').slice(0, 7) === mkey);
-  }
-  if (!zeilen.length) return null;
+  const monate = zeilenFuerMonat(p, mkey);
+  if (!Object.keys(monate).length) return null;
 
-  const monate = nachMonat(zeilen);
-  const einst = db.einstellungen || {};
+  const einst = db.einstellungen;
   const wb = XLSX.utils.book_new();
   const tag = abrechnungVon(p) === 'tag';
 
@@ -43,14 +37,12 @@ function arbeitsmappeBauen(db, pid, mkey) {
       ['Pos', 'SM Nr.:', 'Ort Bvh', 'Asp BvT', 'Bezeichnung', tag ? '(LE) Tage' : '(LE) Std.', 'Datum', 'Beschreibung'],
       [],
     ];
-    let summe = 0;
     mz.forEach((z, i) => {
       const d = datumDeutsch(z.datum);
-      summe += z.std;
       if (i === 0) aoa.push([1, smNummer(p), p.ort || '', (p.infos && p.infos.ansprechpartner) || '', 'ÖBB', z.std, d, z.beschreibung]);
       else aoa.push(['', '', '', '', '', z.std, d, z.beschreibung]);
     });
-    aoa.push(['Summe', '', '', '', '', summe, '', '']);
+    aoa.push(['Summe', '', '', '', '', summe(mz.map((z) => z.std)), '', '']);
     const ws = XLSX.utils.aoa_to_sheet(aoa);
 
     const erste = 10;
@@ -128,25 +120,22 @@ function nachweisName(p, mkey, endung) {
 }
 
 async function projektExportieren(pid, mkey) {
-  const ordner = await grundordnerHolen(true);
-  if (!ordner) { statusText('Bitte zuerst den Grundordner festlegen.'); return; }
-  const db = await dbLesen(ordner);
-  dbSetzen(db);
-  const wb = arbeitsmappeBauen(db, pid, mkey);
+  const db = await dbLaden(true);
+  if (!db) { statusText('Bitte zuerst den Grundordner festlegen.'); return; }
+  const p = db.projekte[pid];
+  const wb = p && arbeitsmappeBauen(db, pid, mkey);
   if (!wb) { alert('Für diese Auswahl sind keine Stunden eingetragen.'); return; }
-  const name = nachweisName(db.projekte[pid], mkey, 'xlsx');
+  const name = nachweisName(p, mkey, 'xlsx');
+  const alsBase64 = () => XLSX.write(wb, { type: 'base64', bookType: 'xlsx' });
   if (istDesktop()) {
-    const start = (await gespeicherterProjektordner(pid).catch(() => null)) || ordner;
-    await speichernUnter(name, start, { base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }) },
-      { name: 'Excel', extensions: ['xlsx'] }).catch((e) => alert('Speichern fehlgeschlagen:\n' + e));
-    return;
+    const start = (await gespeicherterProjektordner(pid).catch(() => null)) || (await grundordnerHolen());
+    await speichernUnter(name, start, { base64: alsBase64() }, { name: 'Excel', extensions: ['xlsx'] })
+      .catch((e) => alert('Speichern fehlgeschlagen:\n' + fehlerText(e)));
+  } else if (istAndroidApp()) {
+    await androidSpeichern(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', alsBase64(), true);
+  } else {
+    XLSX.writeFile(wb, name);
   }
-  if (istAndroidApp()) {
-    await androidSpeichern(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }), true);
-    return;
-  }
-  XLSX.writeFile(wb, name);
 }
 
 // Nur der Stundenzettel kommt aufs Papier/ins PDF.
@@ -161,10 +150,9 @@ function nurZettelDrucken() {
 // Windows-Programm: PDF direkt in den Protokollordner des Projekts;
 // sonst Druckdialog des Browsers.
 async function exPdf() {
-  const pid = projektAktiv();
+  const p = projektAktivDaten();
   const mkey = document.getElementById('exMonat').value;
-  const db = dbHolen();
-  if (!pid || !mkey || !db || !db.projekte[pid]) { alert('Für diese Auswahl sind keine Stunden eingetragen.'); return; }
+  if (!p || !mkey) { alert('Für diese Auswahl sind keine Stunden eingetragen.'); return; }
   if (!pdfDirektMoeglich()) {
     const st = nurZettelDrucken();
     window.print();
@@ -172,7 +160,7 @@ async function exPdf() {
     return;
   }
   let st = null;
-  await pdfMitDialog(nachweisName(db.projekte[pid], mkey, 'pdf'), await gespeicherterProjektordner(pid).catch(() => null),
+  await pdfMitDialog(nachweisName(p, mkey, 'pdf'), await gespeicherterProjektordner(projektAktiv()).catch(() => null),
     () => { st = nurZettelDrucken(); },
     () => st.remove());
 }

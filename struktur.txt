@@ -1,4 +1,4 @@
-oebb-app/   (Stand: Oktober 2026)
+oebb-app/   (Stand: Dezember 2026)
 ├── .github/workflows/deploy-pages.yml   # Push auf beta-neu -> Build -> GitHub Pages
 ├── .gitignore                   # node_modules, dist, echte Arbeitsdaten (Datenbank, logos, firmen.txt …)
 ├── .nvmrc                       # Node 22
@@ -23,18 +23,22 @@ oebb-app/   (Stand: Oktober 2026)
     ├── core/                    # Technik ohne Fachlogik
     │   ├── storage/index.js     # Speicher-Fassade (nur hierüber importieren)
     │   ├── storage/fsa.js       # Ordnerzugriff im Browser (File System Access API)
-    │   ├── db.js                # oebb_datenbank.json lesen/schreiben, Sperre, Monatssicherung
-    │   ├── zustand.js           # zuletzt gelesene Datenbank
+    │   ├── storage/tauri.js     # Ordnerzugriff im Windows-Programm
+    │   ├── db.js                # gemeinsame Datenbank: dbLaden / dbSpeichern (Sperre, Tages- und Monatssicherung)
+    │   ├── zustand.js           # zuletzt gelesene Datenbank, gewähltes Projekt (projektDaten)
     │   ├── meta.js              # Metadaten-Block in gespeicherten Protokollen
     │   ├── bilder.js            # Bilder verkleinern / einbetten
     │   ├── exif.js              # GPS aus Fotos
     │   ├── shapefile.js         # Shapefiles -> GeoJSON
     │   ├── nutzer.js            # "Ich bin" (pro Browser)
-    │   └── util.js              # esc, datumDeutsch, feldWert, aktiverTab, statusText
+    │   └── util.js              # esc, datumDeutsch, heuteIso, feldWert, aktiverTab, statusText, fehlerText
     │
     ├── domain/                  # Fachlogik ohne Oberfläche
     │   ├── projekt.js           # Projekte, Aktenzeichen, Verteiler
     │   ├── stunden.js           # Stundenrechnung
+    │   ├── anlass.js            # Vorschlagstext „Anlass“
+    │   ├── fachebenen.js        # WMS/WFS-Links, Standard-Ebenen
+    │   ├── beschriftung.js      # Baumnummern ohne Überdecken anordnen
     │   └── mailtext.js          # Betreff/Text der Begleit-Mail
     │
     ├── schema/                  # HTML der Protokolle
@@ -57,6 +61,7 @@ oebb-app/   (Stand: Oktober 2026)
     │   ├── aktualisieren.js     # Aktualisieren-Knopf oben: gemeinsame DB neu einlesen
     │   ├── grundordnerpruefung.js # richtiger Grundordner? sonst warnen, nichts anlegen
     │   ├── fotos.js, markieren.js, fotokarte.js, kartenbild.js, karte.js
+    │   ├── ebenenverwaltung.js, fachebenen.js # Fachdaten-Ebenen (Tabelle im Kartenreiter / Anzeige)
     │   ├── einklappen.js, bausteine.js, fusszeile.js, mail.js
     │   ├── stundentabelle.js
     │   ├── stundenuebernahme.js # „⏱ In Stunden überführen“ am Protokollende
@@ -77,7 +82,7 @@ Grundordner (bei euch, NICHT im Repo):
 ├── grundordner.txt              # Kennung + Pfad des gemeinsamen Grundordners
 ├── logos/                       # Logo-Dateien
 ├── oebb_datenbank.json          # Projekte, Team, Stunden, Support-Meldungen
-└── backups/                     # eine Sicherung pro Monat
+└── backups/                     # Sicherungen: letzte 7 Tage + eine pro Monat
 
 DESKTOP-PROGRAMM (Tauri, Windows)
 ─────────────────────────────────
@@ -89,7 +94,7 @@ src-tauri/
 src/core/storage/tauri.js  # Speicher-Backend im Programm (statt fsa.js)
 src/ui/desktop.js          # Links/mailto ins Standardprogramm, Update-Suche
 src/ui/einrichtung.js      # Einrichtung nach der Installation: Grundordner (bestehend/neu), Firmen, Logos
-.github/workflows/desktop-release.yml  # baut den Installer bei Tag desktop-v*
+.github/workflows/desktop-release.yml  # baut Installer + portable .exe, sobald die Version in tauri.conf.json steigt
 
 oebb-konfig.txt (neben dem Programm oder in %APPDATA%\de.nettec.oebbtool\):
   Grundordner=\\server\Pfad\zum\Grundordner

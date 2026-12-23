@@ -13,7 +13,7 @@ function verhaeltnis(img) {
   return img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 0;
 }
 
-export function fotobreiteAktualisieren(bilder) {
+function fotobreiteAktualisieren(bilder) {
   if (!bilder) return;
   let summe = 0;
   bilder.querySelectorAll('img').forEach((img) => {

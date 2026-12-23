@@ -12,10 +12,10 @@
 // Kopieren nicht (z. B. Browser ohne Freigabe), steht der Text wie bisher
 // direkt in der Mail.
 
-import { dbHolen } from '../core/zustand.js';
-import { istDesktop } from '../core/storage/index.js';
+import { projektDaten } from '../core/zustand.js';
+import { istDesktop, programmBefehl } from '../core/storage/index.js';
 import { externOeffnen } from './desktop.js';
-import { feldWert } from '../core/util.js';
+import { feldWert, protokollTyp, fehlerText } from '../core/util.js';
 import { verteilerListe, EMAIL_MUSTER } from '../domain/projekt.js';
 import { mailBetreff, mailText, mailHtml } from '../domain/mailtext.js';
 
@@ -39,8 +39,7 @@ function abweichungen(tab) {
 }
 
 function projektInfo(tab, name) {
-  const db = dbHolen();
-  const p = tab.dataset.projektId && db && db.projekte ? db.projekte[tab.dataset.projektId] : null;
+  const p = projektDaten(tab.dataset.projektId);
   return (p && p.infos && p.infos[name]) || '';
 }
 
@@ -49,9 +48,7 @@ function empfaenger(tab, typ) {
     const m = feldWert(tab, 'bauleitung-email');
     return { adressen: EMAIL_MUSTER.test(m) ? [m] : [], fehlt: 'Keine gültige E-Mail der Bauleitung im Protokoll eingetragen.' };
   }
-  const db = dbHolen();
-  const pid = tab.dataset.projektId;
-  const p = pid && db && db.projekte ? db.projekte[pid] : null;
+  const p = projektDaten(tab.dataset.projektId);
   if (!p) return { adressen: [], fehlt: 'Oben ist kein Projekt gewählt – daher kein Verteiler.' };
   const adressen = verteilerListe(p).map((v) => v.email);
   return { adressen, fehlt: 'Für dieses Projekt ist noch kein Verteiler hinterlegt (Projekte → ✎ Bearbeiten).' };
@@ -87,7 +84,7 @@ function hinweisZeigen(text) {
 }
 
 async function mailVorbereiten(tab) {
-  const typ = tab.id.replace('tab-', '');
+  const typ = protokollTyp(tab);
   const daten = {
     typ,
     nummer: feldWert(tab, 'nummer'),
@@ -112,7 +109,7 @@ async function mailVorbereiten(tab) {
   // Mailprogramm (Windows: Outlook, Linux: Thunderbird) – kein Strg+V nötig.
   if (istDesktop()) {
     try {
-      const weg = await window.__TAURI__.core.invoke('mail_oeffnen', {
+      const weg = await programmBefehl('mail_oeffnen', {
         an: an ? [an] : [], cc, betreff: mailBetreff(daten), html: mailHtml(daten),
       });
       document.dispatchEvent(new CustomEvent('mail-vorbereitet', { detail: 'desktop:' + weg }));
@@ -120,7 +117,7 @@ async function mailVorbereiten(tab) {
       return;
     } catch (e) {
       // Sonst wie im Browser weiter (mailto + Zwischenablage).
-      hinweisZeigen('⚠ Mail-Entwurf ging nicht (' + (e && e.message ? e.message : e) + ') – Text ist kopiert.');
+      hinweisZeigen('⚠ Mail-Entwurf ging nicht (' + fehlerText(e) + ') – Text ist kopiert.');
     }
   }
 

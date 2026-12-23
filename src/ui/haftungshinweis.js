@@ -1,7 +1,7 @@
 // Setzt den Haftungshinweis (config/haftungshinweis.js) in alle Protokolle.
 // Gespeicherte Protokolle behalten den Text, mit dem sie gespeichert wurden.
 
-import { HINWEIS_DATEI, HINWEIS_STANDARD, HINWEIS_VORLAGE, hinweisAusText } from '../config/haftungshinweis.js';
+import { HINWEIS_DATEI, HINWEIS_VORLAGE, hinweisAusText } from '../config/haftungshinweis.js';
 import { dateiLesen, dateiSchreiben } from '../core/storage/index.js';
 
 function einsetzen(text) {
@@ -30,5 +30,3 @@ export async function haftungshinweisLaden(ordner) {
   einsetzen(hinweisAusText(text));
   return status;
 }
-
-export { HINWEIS_STANDARD };

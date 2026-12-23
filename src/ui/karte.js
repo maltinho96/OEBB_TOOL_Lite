@@ -1,17 +1,16 @@
 // Projektkarte (tab-karte): Übersichtskarte mit einer Nadel je Projekt,
 // darunter die Verwaltung der Fachdaten-Ebenen (ui/ebenenverwaltung.js).
 // Enthält auch die gemeinsamen Leaflet-Helfer (Nadel-Icon, OSM-Kachelebene),
-// die spaeter ui/projektformular.js für die Nadel-Platzierung beim Anlegen/
-// Bearbeiten eines Projekts wiederverwendet. Originalgetreu portiert.
+// die auch ui/projektformular.js für die Nadel-Platzierung beim Anlegen/
+// Bearbeiten eines Projekts verwendet.
 
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { KARTE_START } from '../config/konstanten.js';
 import { esc } from '../core/util.js';
 import { reiterAnlegen } from './tabs.js';
-import { grundordnerHolen } from '../core/storage/index.js';
-import { dbLesen } from '../core/db.js';
-import { dbSetzen, dbHolen } from '../core/zustand.js';
+import { dbLaden } from '../core/db.js';
+import { dbHolen } from '../core/zustand.js';
 import { logo } from '../schema/felder.js';
 import { EBENEN_HTML, ebenenverwaltungInit, ebenenProjektZeigen } from './ebenenverwaltung.js';
 
@@ -90,10 +89,9 @@ function projektKarteZeigen() {
   if (punkte.length) projektKarte.fitBounds(punkte, { padding: [40, 40], maxZoom: 12, animate: false });
 }
 
-// Karte anzeigen/aktualisieren: Grundordner + DB lesen, Nadeln neu zeichnen.
-// interaktiv=true fragt bei Bedarf aktiv nach Ordnerfreigabe (Klick auf
-// "Aktualisieren"); interaktiv=false versucht es nur still (Reiterwechsel).
-async function karteTabAnzeigen(interaktiv) {
+// Karte anzeigen/aktualisieren: Datenbank lesen, Nadeln neu zeichnen. Nur
+// still (Reiterwechsel) – nach der Ordnerfreigabe fragt „Aktualisieren“.
+async function karteTabAnzeigen() {
   const status = document.getElementById('karteStatus');
   if (!projektKarte) {
     projektKarte = L.map('projektKarte').setView([KARTE_START.lat, KARTE_START.lng], 8);
@@ -104,13 +102,11 @@ async function karteTabAnzeigen(interaktiv) {
   }
   setTimeout(() => projektKarte.invalidateSize(), 120);
 
-  const ordner = await grundordnerHolen(interaktiv);
-  if (!ordner) {
+  const db = await dbLaden(false);
+  if (!db) {
     if (status) status.textContent = 'Grundordner noch nicht freigegeben – oben „🔄 Aktualisieren“ klicken.';
     return;
   }
-  const db = await dbLesen(ordner);
-  dbSetzen(db);
   if (status) status.textContent = Object.keys(db.projekte).length + ' Projekte geladen.';
   projektKarteZeigen();
   ebenenProjektZeigen();
@@ -123,8 +119,7 @@ export function karteTabInit(mount) {
 }
 
 // Wird beim Wechsel auf den Karten-Reiter aufgerufen (siehe ui/tabs.js
-// tabWechselHook). interaktiv=false: laedt nur nach, wenn der Grundordner
-// bereits freigegeben ist, ohne den Nutzer zu unterbrechen.
+// tabWechselHook).
 export function karteBeiAnzeigeAktualisieren(id) {
-  if (id === 'tab-karte') karteTabAnzeigen(false);
+  if (id === 'tab-karte') karteTabAnzeigen();
 }
